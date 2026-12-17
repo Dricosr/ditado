@@ -145,7 +145,8 @@ LRESULT CALLBACK Wnd(HWND h, UINT m, WPARAM w, LPARAM l) {
 }  // namespace
 
 namespace history {
-void Add(const std::wstring& texto, const std::string& jobId, const std::string& modelo, double duracaoS) {
+void Add(const std::wstring& texto, const std::string& jobId, const std::string& modelo, double duracaoS,
+         const std::string& origem) {
   if (texto.empty()) return;
   SYSTEMTIME t;
   GetLocalTime(&t);
@@ -158,10 +159,25 @@ void Add(const std::wstring& texto, const std::string& jobId, const std::string&
   j["jobId"] = jobId;
   j["modelo"] = modelo;
   j["duracaoS"] = duracaoS;
+  j["origem"] = origem;
   std::lock_guard lk(g_mu);
-  std::wstring path = Dir() + L"\\" + std::wstring(day) + L".jsonl";
-  std::ofstream f(path, std::ios::app | std::ios::binary);
-  if (f) { f << j.dump() << "\n"; f.flush(); }
+  const std::wstring path = Dir() + L"\\" + std::wstring(day) + L".jsonl";
+  const std::string line = j.dump() + "\n";
+  HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\ditado.history");
+  if (!mutex) return;
+  const DWORD waited = WaitForSingleObject(mutex, 5000);
+  if (waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED) {
+    HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                              OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+      DWORD written = 0;
+      WriteFile(file, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+      FlushFileBuffers(file);
+      CloseHandle(file);
+    }
+    ReleaseMutex(mutex);
+  }
+  CloseHandle(mutex);
 }
 
 void Show() {

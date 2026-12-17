@@ -52,6 +52,26 @@ Você pode gravar várias frases em sequência. As gravações entram numa fila 
 
 ---
 
+## Plugin do OpenCode Desktop
+
+Requisito: **OpenCode Desktop 2.5.1** no Windows. O mesmo `ditado-setup.exe` instala o app e o plugin; não é necessário instalar Node, npm ou Bun nem editar `opencode.json`.
+
+1. Abra uma conversa no OpenCode Desktop.
+2. Clique em **Ditar**, com o ícone de microfone, logo acima da caixa de texto.
+3. Fale e clique em **Parar**.
+4. Aguarde a transcrição. O texto aparece no ponto de inserção, sem apagar o que já estava digitado.
+5. Revise e envie normalmente. O plugin **nunca envia o prompt automaticamente**.
+
+O plugin inicia `ditado.exe --opencode-bridge`, reutiliza o microfone, o gate e a configuração do app e recebe o resultado por JSON Lines. Esse modo não usa `SendInput`, clipboard, hotkey global ou reenvio de áudios pendentes. Fechar o OpenCode ou desativar o plugin encerra o bridge.
+
+O código-fonte do plugin tem repositório próprio: **[Dricosr/opencode-plugins](https://github.com/Dricosr/opencode-plugins/tree/main/plugins/opencode-ditado)**. Este repositório do Ditado mantém somente o app nativo, o bridge e o empacotamento da release.
+
+O pacote fica em `%USERPROFILE%\.config\opencode\plugins\opencode-ditado` e aparece em **Settings > Extensions > Plugins**. O hotkey global e o modo normal da bandeja continuam disponíveis.
+
+Evidências de build, protocolo, instalador e o estado do teste visual: **[docs/TESTES_OPENCODE.md](docs/TESTES_OPENCODE.md)**.
+
+---
+
 ## Feedback auditivo
 
 Os três WAVs estão embutidos no executável como recursos (`WAVE` 201/202/203):
@@ -170,13 +190,27 @@ cmake --build build
 
 Saída: `build\ditado.exe` (~2,36 MB, com os WAVs embutidos).
 
-### Instalador
+### Build completo com plugin e instalador
+
+Pré-requisitos de desenvolvimento: Visual Studio C++, CMake, Ninja, Node/npm e Inno Setup 6 ou 7. Clone também `Dricosr/opencode-plugins`. O caminho padrão esperado é `..\..\opencode-plugins\plugins\opencode-ditado` relativo a este repositório.
+
+```bat
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
+```
+
+Para usar outro diretório, passe `-PluginRoot C:\caminho\opencode-ditado` ou defina `OPENCODE_DITADO_PLUGIN_DIR`.
+
+O script instala as dependências de build do plugin, executa typecheck e testes, gera o bundle GUI, compila o app, testa o protocolo e o bridge, empacota o plugin sem `node_modules` e gera o instalador.
+
+Saída: `build\installer\ditado-setup.exe` e `build\installer\ditado-setup.exe.sha256`.
+
+Para compilar somente o instalador depois do build:
 
 ```bat
 ISCC.exe installer\ditado.iss
 ```
 
-Saída: `build\installer\ditado-setup.exe` (~3,1 MB). Inno Setup 7; `PrivilegesRequired=lowest`; `ArchitecturesAllowed=x64compatible`; `SetupIconFile=src\icon.ico`.
+`PrivilegesRequired=lowest`; `ArchitecturesAllowed=x64compatible`; `SetupIconFile=src\icon.ico`.
 
 ---
 
@@ -241,6 +275,7 @@ Detalhes de implementação, limites e correções: **[docs/ESPECIFICACAO.md](do
 | 0.2.2 | cliente explícito no gate (`User-Agent Ditado/<versão> (Windows 11)`) |
 | 0.3.0 | pop in/out, loop de processamento, fila de vários ditados na ordem, histórico diário com copiar |
 | 0.3.1 | fim das notificações repetidas de microfone (auto-repeat do keydown e uma notificação por falha) |
+| 0.4.0 | plugin do OpenCode Desktop, bridge JSON, inserção direta no composer e instalador único |
 
 ---
 
@@ -252,9 +287,12 @@ ditado/
 ├─ LICENSE
 ├─ README.md
 ├─ docs/ESPECIFICACAO.md
+├─ docs/PLANO_OPENCODE_PLUGIN.md
 ├─ installer/ditado.iss
+├─ scripts/build-release.ps1
 ├─ src/
 │  ├─ main.cpp
+│  ├─ opencode_bridge.*  opencode_protocol.*
 │  ├─ audio.*  gate.*  hotkey.*  inject.*
 │  ├─ config.* settings.* tray.* log.*
 │  ├─ som.*  history.*
@@ -263,6 +301,9 @@ ditado/
 ├─ third_party/nlohmann/json.hpp
 └─ tools/
    ├─ gate-test/
+   ├─ opencode-protocol-test.cpp
+   ├─ audio-thread-test.cpp
+   ├─ opencode-bridge-smoke.cjs
    ├─ capture-test.cpp
    ├─ endpoints.cpp
    └─ e2e-test/

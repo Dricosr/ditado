@@ -1,5 +1,5 @@
 ﻿cmake_minimum_required(VERSION 3.28)
-project(ditado VERSION 0.3.1 LANGUAGES CXX RC)
+project(ditado VERSION 0.4.0 LANGUAGES CXX RC)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/gen/version.h @ONLY)
@@ -16,6 +16,8 @@ add_executable(ditado WIN32
   src/inject.cpp
   src/history.cpp
   src/som.cpp
+  src/opencode_protocol.cpp
+  src/opencode_bridge.cpp
   src/app.rc
 )
 target_include_directories(ditado PRIVATE src ${CMAKE_BINARY_DIR}/gen third_party)
@@ -23,3 +25,25 @@ target_link_libraries(ditado PRIVATE
   comdlg32 ole32 shell32 user32 gdi32 wininet advapi32 winmm)
 target_compile_features(ditado PRIVATE cxx_std_20)
 target_compile_options(ditado PRIVATE /utf-8 /W4 /EHsc /permissive-)
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(opencode-protocol-test
+    tools/opencode-protocol-test.cpp
+    src/opencode_protocol.cpp
+  )
+  target_include_directories(opencode-protocol-test PRIVATE src third_party)
+  target_compile_features(opencode-protocol-test PRIVATE cxx_std_20)
+  target_compile_options(opencode-protocol-test PRIVATE /utf-8 /W4 /EHsc /permissive-)
+  add_test(NAME opencode-protocol COMMAND opencode-protocol-test)
+
+  add_executable(audio-thread-test
+    tools/audio-thread-test.cpp
+    src/audio.cpp
+    src/log.cpp
+  )
+  target_include_directories(audio-thread-test PRIVATE src third_party)
+  target_link_libraries(audio-thread-test PRIVATE ole32 user32)
+  target_compile_features(audio-thread-test PRIVATE cxx_std_20)
+  target_compile_options(audio-thread-test PRIVATE /utf-8 /W4 /EHsc /permissive-)
+endif()

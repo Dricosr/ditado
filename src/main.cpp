@@ -16,6 +16,7 @@
 #include "hotkey.h"
 #include "inject.h"
 #include "log.h"
+#include "opencode_bridge.h"
 #include "settings.h"
 #include "som.h"
 #include "tray.h"
@@ -137,6 +138,20 @@ void JobWorker() {
 }  // namespace
 
 int APIENTRY wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
+  int argc = 0;
+  LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  bool bridgeMode = false, quitMode = false;
+  for (int i = 1; i < argc; ++i) {
+    bridgeMode = bridgeMode || lstrcmpW(argv[i], L"--opencode-bridge") == 0;
+    quitMode = quitMode || lstrcmpW(argv[i], L"--quit") == 0;
+  }
+  if (argv) LocalFree(argv);
+  if (bridgeMode) return opencode_bridge::Run();
+  if (quitMode) {
+    if (HWND window = FindWindowW(L"ditado.wnd", nullptr)) PostMessageW(window, WM_CLOSE, 0, 0);
+    return 0;
+  }
+
   HANDLE inst = CreateMutexW(nullptr, TRUE, L"Local\\ditado.instancia");
   if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;  // instância única
   (void)inst;                                            // o mutex vive até o fim do processo
@@ -368,6 +383,7 @@ int APIENTRY wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
     DispatchMessageW(&m);
   }
   hotkey::Stop();
+  audio::Stop();
   g_quit = true;
   g_q_cv.notify_all();
   som::StopAll();

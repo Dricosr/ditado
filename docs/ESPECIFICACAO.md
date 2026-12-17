@@ -1,7 +1,8 @@
 ﻿# ditado — especificação do sistema
 
-**Estado:** versão **0.3.1** · atualizado em **28/10/2026**  
-**Repositório:** <https://github.com/Dricosr/ditado> · **Release:** <https://github.com/Dricosr/ditado/releases/tag/v0.3.0>  
+**Estado:** versão **0.4.0**, atualizado em **17/12/2026**
+
+**Repositório:** <https://github.com/Dricosr/ditado>, **Release:** v0.4.0 em preparação
 **Licença:** MIT (ver `LICENSE`).
 
 Este documento descreve o **estado atual** do ditado (implementação, contratos, caminhos e limites), não um plano futuro.
@@ -30,7 +31,7 @@ O app é deliberadamente pequeno: grava, envia e digita. A transcrição, o VAD,
 | Auth | sem token; `X-Gate-App: ditado` é obrigatório |
 | Microfone | dispositivo WASAPI shared; escolhido em Opções |
 | Feedback | alto-falantes ou fones (ver §7) |
-| Build | VS 2026 Build Tools + SDK, CMake + Ninja; Inno Setup 7 para o instalador |
+| Build | VS 2026 Build Tools + SDK, CMake + Ninja; Node/npm para o plugin; Inno Setup 6 ou 7 para o instalador |
 
 O **gate** identifica o cliente pelo header `User-Agent` → campo `agent` (coluna “cliente” no painel).
 
@@ -317,19 +318,24 @@ Saída: `build\ditado.exe` (~2,36 MB, com os três WAVs embutidos).
 
 ### Instalador
 
-`installer/ditado.iss` (Inno Setup 7):
+`installer/ditado.iss` (Inno Setup 6 ou 7):
 
 - `PrivilegesRequired=lowest` → sem UAC, instala em `{localappdata}\Programs\ditado`;
 - `ArchitecturesAllowed=x64compatible`;
 - `SetupIconFile=..\src\icon.ico`;
 - atalho no menu Iniciar com o ícone;
-- `[Run]` abre o app no fim (interativo; `skipifsilent` no silent install).
+- `[Run]` abre o app no fim (interativo; `skipifsilent` no silent install);
+- copia app e plugin pré-compilado no mesmo instalador;
+- instala o pacote em `%USERPROFILE%\.config\opencode\plugins\opencode-ditado`;
+- preserva configuração, histórico, logs e pending no upgrade.
+
+Build completo:
 
 ```bat
-ISCC.exe installer\ditado.iss
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 ```
 
-Saída: `build\installer\ditado-setup.exe` (~3,1 MB). Release atual: **v0.3.0**.
+Saídas: `build\installer\ditado-setup.exe` e o respectivo `.sha256`. Release em preparação: **v0.4.0**.
 
 ---
 
@@ -390,6 +396,7 @@ O binário `tools/gate-test/bin/pub/T.exe` é publicado para `win-x64` **framewo
 | 0.2.2 | cliente explícito no gate (`User-Agent Ditado/<versão> (Windows 11)`) |
 | 0.3.0 | pop in/out, loop de processamento, fila de vários ditados na ordem e histórico diário com copiar |
 | 0.3.1 | fim das notificações repetidas de microfone (auto-repeat do keydown e uma notificação por falha) |
+| 0.4.0 | plugin do OpenCode Desktop, bridge JSON, inserção no composer e instalador único |
 
 ---
 
@@ -427,3 +434,67 @@ ditado/
 - Retry/backoff explícito para `pending` em vez de só na subida.
 - Teste automatizado da ordem da fila (sem depender de tecla física).
 - Token opcional para o app no gate.
+
+---
+
+## 21. Plugin do OpenCode Desktop
+
+### 21.1 Arquitetura
+
+A integração usa a API GUI do OpenCode 2.5.1 e o mesmo `ditado.exe` em um modo filho:
+
+```text
+ComposerPill -> Ipc -> processo principal do plugin
+                    -> ditado.exe --opencode-bridge
+                    -> stdin/stdout JSON Lines
+                    -> audio + gate
+                    -> composer.insert(texto)
+```
+
+O modo bridge é selecionado antes do mutex de instância única do app normal. Ele não cria tray, hotkey, fila global ou worker de pending e nunca chama `inject::Texto`. O processo é controlado pelo plugin e termina no cleanup ou ao fechar stdin.
+
+### 21.2 Protocolo
+
+Versão atual: `protocol: 1`. Cada comando e evento é um objeto JSON UTF-8 em uma linha.
+
+Comandos:
+
+- `start`: exige `requestId`; aceita `language` opcional;
+- `stop`: exige o `requestId` da gravação ativa;
+- `cancel`: cancela gravação ou transcrição e descarta resultado atrasado;
+- `status`: devolve fase e request ativo;
+- `shutdown`: encerra o processo.
+
+Eventos:
+
+- `hello`: protocolo, versão do app, gate, dispositivo e `ready`;
+- `recording`: WASAPI iniciado;
+- `transcribing`: áudio drenado e gate chamado;
+- `result`: `requestId`, `text`, `semFala`, `jobId` e `durationSeconds`;
+- `error`: `requestId`, `code`, `message` e `retryable`;
+- `cancelled`: pedido cancelado;
+- `status`: `idle`, `recording` ou `transcribing`.
+
+Somente um pedido fica ativo no bridge. Uma linha inválida gera erro e fecha o processo com código 2. Linhas são limitadas a 1 MiB. O stdout contém somente protocolo; logs continuam nos arquivos existentes.
+
+### 21.3 Configuração, histórico e concorrência
+
+O bridge carrega `%APPDATA%\ditado\config.json` e usa `label=ditado-opencode`. Não cria uma segunda configuração. O idioma pode ser substituído por pedido. O histórico bem-sucedido recebe `origem=opencode`; leitores antigos ignoram esse campo.
+
+`audio::Start` usa o mutex `Local\ditado.capture` para impedir captura simultânea por app e bridge. `LastStartBusy` distingue colisão de captura de falha de dispositivo.
+
+O bridge não lê nem reenvia `pending`, evitando inserir áudio antigo em uma conversa nova. Resultados cujo `requestId` deixou de estar ativo são descartados.
+
+### 21.4 Plugin e instalação
+
+O pacote `opencode-ditado` contém a parte de servidor e o bundle `./gui-experimental`. Seu código-fonte fica no repositório independente `Dricosr/opencode-plugins`, em `plugins/opencode-ditado`; não faz mais parte da árvore deste repositório. O processo principal do plugin inicia o executável instalado em `%LOCALAPPDATA%\Programs\ditado\ditado.exe`. O `ComposerPill` controla início, parada, estados e erros. A inserção usa `composer.insert`, preserva o texto existente e não envia o prompt.
+
+O Inno Setup copia o pacote já compilado para `%USERPROFILE%\.config\opencode\plugins\opencode-ditado`. Não há instalação npm no usuário final. Upgrade e desinstalação removem somente esse diretório gerenciado; `%APPDATA%\ditado` continua preservado.
+
+### 21.5 Testes
+
+- `opencode-protocol-test`: parsing, campos, erros e limites;
+- `audio-thread-test`: duas capturas com Stop em thread diferente, comprovando a liberação do mutex;
+- `tools/opencode-bridge-smoke.cjs`: hello, status e shutdown; `--mic` também executa captura real, gate e resultado;
+- testes TypeScript do processo bridge e dos contratos;
+- `scripts/build-release.ps1`: typecheck, testes, bundle, app, smoke test, staging e Inno Setup.

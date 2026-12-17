@@ -20,6 +20,9 @@ constexpr int kRate = 16000;  // formato que o Whisper do gate espera
 struct Cap {
   HANDLE wake = nullptr, started = nullptr, stopped = nullptr, ev = nullptr, th = nullptr;
   std::atomic<bool> run{false}, active{false}, startOk{false}, reprepare{false}, quit{false};
+  std::atomic<bool> lastStartBusy{false};
+  HANDLE captureMutex = nullptr;
+  bool captureLocked = false;
   std::mutex mu;
   std::vector<int16_t> buf;
   std::wstring dev;            // vazio = padrão do sistema
@@ -124,18 +127,35 @@ void Drain() {
   }
 }
 
+void ReleaseCaptureLock();
+
 void Worker() {
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   PrepareClient();
   while (!g.quit) {
     WaitForSingleObject(g.wake, INFINITE);
     if (!g.run) continue;  // pedido de parada sem gravação
+
+    // O mutex pertence sempre a esta thread. Start e Stop podem ser chamados de
+    // threads diferentes sem deixar uma aquisição presa no processo.
+    const DWORD lockResult = WaitForSingleObject(g.captureMutex, 0);
+    if (lockResult != WAIT_OBJECT_0 && lockResult != WAIT_ABANDONED) {
+      g.lastStartBusy = lockResult == WAIT_TIMEOUT;
+      g.startOk = false;
+      g.run = false;
+      SetEvent(g.started);
+      SetEvent(g.stopped);
+      continue;
+    }
+    g.captureLocked = true;
+
     if (g.reprepare || g.dev != g.preparedDev || !g.ac) {
       g.reprepare = false;
       if (!PrepareClient()) {
         g.reprepare = true;  // nova tentativa no próximo Start
         g.startOk = false;
         g.run = false;
+        ReleaseCaptureLock();
         SetEvent(g.started);
         SetEvent(g.stopped);
         continue;
@@ -147,6 +167,7 @@ void Worker() {
       lg::Error("capture Start falhou: 0x" + std::format("{:08X}", (unsigned)r));
       g.startOk = false;
       g.run = false;
+      ReleaseCaptureLock();
       SetEvent(g.started);
       SetEvent(g.stopped);
       continue;
@@ -161,10 +182,17 @@ void Worker() {
     Drain();  // últimos pacotes antes de parar
     g.ac->Stop();
     g.active = false;
+    ReleaseCaptureLock();
     SetEvent(g.stopped);
   }
+  ReleaseCaptureLock();
   ReleaseClient();
   CoUninitialize();
+}
+
+void ReleaseCaptureLock() {
+  if (g.captureLocked && g.captureMutex) ReleaseMutex(g.captureMutex);
+  g.captureLocked = false;
 }
 
 void EnsureWorker() {
@@ -188,26 +216,47 @@ void Prepare(const std::wstring& deviceId) {
 }
 
 bool Start(const std::wstring& deviceId) {
+  g.lastStartBusy = false;
+  g.startOk = false;
+  if (!g.captureMutex) g.captureMutex = CreateMutexW(nullptr, FALSE, L"Local\\ditado.capture");
+  if (!g.captureMutex) return false;
+
+  bool expected = false;
+  if (!g.run.compare_exchange_strong(expected, true)) {
+    g.lastStartBusy = true;
+    return false;
+  }
   {
     std::lock_guard lk(g.mu);
     g.buf.clear();  // nunca arrasta áudio da gravação anterior
     g.dev = deviceId;
-    g.run = true;
   }
   EnsureWorker();
+  if (!g.th) {
+    g.run = false;
+    return false;
+  }
+  ResetEvent(g.started);
+  ResetEvent(g.stopped);
   SetEvent(g.wake);
   // espera o stream realmente começar: assim o primeiro trecho não fica de fora
-  WaitForSingleObject(g.started, 4000);
-  return g.startOk;
+  const DWORD started = WaitForSingleObject(g.started, 4000);
+  const bool ok = started == WAIT_OBJECT_0 && g.startOk;
+  if (!ok) {
+    g.run = false;
+    SetEvent(g.wake);
+  }
+  return ok;
 }
 
+bool LastStartBusy() { return g.lastStartBusy; }
+
 void Stop() {
-  g.run = false;
-  if (g.active) {
+  const bool wasRunning = g.run.exchange(false);
+  if (g.active || wasRunning) {
     SetEvent(g.wake);
     if (WaitForSingleObject(g.stopped, 4000) == WAIT_TIMEOUT) lg::Error("capture Stop: timeout");
   }
-  g.active = false;
 }
 
 std::vector<int16_t> Flush() {
