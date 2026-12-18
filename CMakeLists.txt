@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.28)
+cmake_minimum_required(VERSION 3.28)
 project(ditado VERSION 0.4.1 LANGUAGES CXX RC)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -9,6 +9,7 @@ add_executable(ditado WIN32
   src/log.cpp
   src/config.cpp
   src/tray.cpp
+  src/ui.cpp
   src/hotkey.cpp
   src/settings.cpp
   src/audio.cpp
@@ -22,7 +23,8 @@ add_executable(ditado WIN32
 )
 target_include_directories(ditado PRIVATE src ${CMAKE_BINARY_DIR}/gen third_party)
 target_link_libraries(ditado PRIVATE
-  comdlg32 ole32 shell32 user32 gdi32 wininet advapi32 winmm)
+  comdlg32 ole32 shell32 user32 gdi32 wininet advapi32 winmm
+  comctl32 dwmapi uxtheme gdiplus)
 target_compile_features(ditado PRIVATE cxx_std_20)
 target_compile_options(ditado PRIVATE /utf-8 /W4 /EHsc /permissive-)
 

@@ -25,9 +25,17 @@ SetupIconFile=..\src\icon.ico
 CloseApplications=yes
 CloseApplicationsFilter=ditado.exe
 RestartApplications=no
+WizardStyle=modern dynamic
 
 [Languages]
 Name: "ptbr"; MessagesFile: "compiler:Languages\Portuguese.isl"
+
+[Tasks]
+Name: "autostart"; Description: "Iniciar o ditado com o Windows"
+
+[Registry]
+; O app confere esta entrada ao subir: ela e a fonte da verdade da opcao "Iniciar com o Windows".
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ditado"; ValueData: """{app}\ditado.exe"" --autostart"; Tasks: autostart; Flags: uninsdeletevalue
 
 [InstallDelete]
 Type: filesandordirs; Name: "{%USERPROFILE}\.config\opencode\plugins\opencode-ditado"
@@ -42,7 +50,8 @@ Source: "..\build\plugin-package\gui\*"; DestDir: "{userappdata}\rune-opencode.s
 Name: "{group}\ditado"; Filename: "{app}\ditado.exe"; Comment: "Ditado por voz no gate"
 
 [Run]
-Filename: "{app}\ditado.exe"; Description: "Abrir o ditado agora"; Flags: nowait postinstall skipifsilent
+; Sem skipifsilent: a instalacao silenciosa encerra o app e precisa devolve-lo a bandeja.
+Filename: "{app}\ditado.exe"; Parameters: "--autostart"; Description: "Abrir o ditado agora"; Flags: nowait postinstall
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Programs\ditado"
@@ -77,4 +86,12 @@ function InitializeUninstall(): Boolean;
 begin
   ShutdownDitado;
   Result := True;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  { A entrada de inicializacao tambem pode ter sido criada pelo proprio app. }
+  if CurUninstallStep = usUninstall then
+    RegDeleteValue(HKEY_CURRENT_USER,
+      'Software\Microsoft\Windows\CurrentVersion\Run', 'ditado');
 end;

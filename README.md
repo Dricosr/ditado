@@ -22,7 +22,10 @@
 1. Baixe o instalador da release mais recente:  
    <https://github.com/Dricosr/ditado/releases/latest>
 2. Rode `ditado-setup.exe`. Ele instala **por usuário**, em `%LOCALAPPDATA%\Programs\ditado`, **sem UAC**.
-3. O app abre ao final e fica na bandeja (canto inferior direito).
+3. O app abre ao final e fica na bandeja (canto inferior direito), inclusive na instalação silenciosa.
+4. O instalador registra o início com o Windows (tarefa **Iniciar o ditado com o Windows**, marcada por padrão). No Windows 11 o ícone já nasce visível ao lado do relógio, fora do menu `^`; se você escondê-lo em **Configurações > Barra de tarefas**, a escolha é respeitada.
+
+Abrir o atalho do menu Iniciar com o app já rodando mostra a janela de Opções.
 
 Também é possível instalar em silêncio:
 
@@ -44,9 +47,11 @@ Requisitos: **Windows 10/11 x64** e acesso ao gate configurado.
    - Opções…
    - Testar microfone
    - **Histórico do dia…**
-   - Iniciar com o Windows (toggle)
+   - Iniciar com o Windows (com marca quando ligado)
    - Sair
-6. No histórico, selecione um registro e clique em **Copiar** (ou dê duplo clique) para mandar o texto completo ao clipboard.
+6. No histórico, selecione um registro e use **Copiar**, **Enter**, **Ctrl+C** ou duplo clique para mandar o texto completo ao clipboard. **Dia anterior** e **Dia seguinte** navegam pelos dias gravados.
+
+Opções, histórico e menu da bandeja usam o mesmo tema escuro, desenhado pelo próprio app (`src/ui.*`), e respeitam a escala de DPI do sistema.
 
 Você pode gravar várias frases em sequência. As gravações entram numa fila e os textos são digitados na mesma ordem; o tooltip mostra `transcrevendo… N na fila`.
 
@@ -114,7 +119,7 @@ Arquivo: `%APPDATA%\ditado\config.json` (escrita atômica).
 | `tecla` | `ctrl+shift+space` | combinação push-to-talk |
 | `modelo` | `small` | `small` / `turbo` / `large-v3` |
 | `dispositivo` | vazio = padrão | id WASAPI; a UI lista o nome amigável (ex.: `Microphone (UGREEN Camera)`) |
-| `autostart` | `false` | inicia com o Windows |
+| `autostart` | `true` | inicia com o Windows (entrada `ditado` em `HKCU\...\Run`, que é a fonte da verdade) |
 | `log_local` | `true` | log de desenvolvimento (liga/desliga tudo) |
 
 ### Campos avançados do gate (no `config.json`)

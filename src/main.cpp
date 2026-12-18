@@ -1,4 +1,4 @@
-﻿#include <windows.h>
+#include <windows.h>
 #include <shellapi.h>
 #include <atomic>
 #include <condition_variable>
@@ -20,6 +20,7 @@
 #include "settings.h"
 #include "som.h"
 #include "tray.h"
+#include "ui.h"
 #include "version.h"
 
 namespace {
@@ -57,14 +58,33 @@ std::wstring W(const std::string& s) {
   return w;
 }
 
+const wchar_t* kRun = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+// Há entrada de inicialização apontando para um executável que existe?
+bool AutostartRegistrado() {
+  wchar_t v[MAX_PATH * 2]{};
+  DWORD cb = sizeof(v) - sizeof(wchar_t);
+  if (RegGetValueW(HKEY_CURRENT_USER, kRun, L"ditado", RRF_RT_REG_SZ, nullptr, v, &cb) != ERROR_SUCCESS) return false;
+  std::wstring cmd = v;
+  if (cmd.empty()) return false;
+  std::wstring exe;
+  if (cmd[0] == L'"') {
+    const size_t f = cmd.find(L'"', 1);
+    exe = cmd.substr(1, f == std::wstring::npos ? std::wstring::npos : f - 1);
+  } else {
+    exe = cmd.substr(0, cmd.find(L" --"));
+  }
+  return GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
 void SetAutostart(bool on) {
   HKEY k;
-  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_WRITE, &k)) return;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, kRun, 0, KEY_WRITE, &k)) return;
   if (on) {
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --autostart";
-    RegSetValueExW(k, L"ditado", 0, REG_SZ, (BYTE*)cmd.c_str(), (DWORD)cmd.size() * 2);
+    RegSetValueExW(k, L"ditado", 0, REG_SZ, (BYTE*)cmd.c_str(), (DWORD)(cmd.size() + 1) * 2);
   } else {
     RegDeleteValueW(k, L"ditado");
   }
@@ -153,8 +173,19 @@ int APIENTRY wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
   }
 
   HANDLE inst = CreateMutexW(nullptr, TRUE, L"Local\\ditado.instancia");
-  if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;  // instância única
-  (void)inst;                                            // o mutex vive até o fim do processo
+  if (GetLastError() == ERROR_ALREADY_EXISTS) {  // instância única
+    // aberto pelo atalho com o app já rodando: mostra as opções da instância existente
+    if (argc == 1)
+      if (HWND window = FindWindowW(L"ditado.wnd", nullptr)) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(window, &pid);
+        AllowSetForegroundWindow(pid);
+        PostMessageW(window, tray::WM_ABRIR_OPCOES, 0, 0);
+      }
+    return 0;
+  }
+  (void)inst;  // o mutex vive até o fim do processo
+  ui::InitProcess();  // DPI e tema escuro antes de qualquer janela
 
   SetUnhandledExceptionFilter([](EXCEPTION_POINTERS* e) -> LONG {
     lg::Error("exceção não tratada: " + std::format("{:08X}", (unsigned)e->ExceptionRecord->ExceptionCode));
@@ -242,34 +273,37 @@ int APIENTRY wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
   };
   hotkey::Start(g_cfg.tecla, on_key);
 
-  // frases antigas que ficaram presas no pending: reenvia na subida
-  {
-    WIN32_FIND_DATAW fd;
-    std::wstring pat = Config::Dir() + L"\\pending\\*.wav";
-    HANDLE hq = FindFirstFileW(pat.c_str(), &fd);
-    if (hq != INVALID_HANDLE_VALUE) {
+  // Frases antigas que ficaram presas no pending: reenvia na subida, em segundo plano.
+  // Nunca antes do ícone da bandeja: com o gate fora do ar cada arquivo esperaria o timeout inteiro.
+  auto reenviar_pendentes = [] {
+    std::thread([] {
+      const Config cfg = g_cfg;
+      WIN32_FIND_DATAW fd;
+      std::wstring pat = Config::Dir() + L"\\pending\\*.wav";
+      HANDLE hq = FindFirstFileW(pat.c_str(), &fd);
+      if (hq == INVALID_HANDLE_VALUE) return;
       do {
+        if (g_quit.load()) break;
         std::wstring p = Config::Dir() + L"\\pending\\" + fd.cFileName;
         HANDLE f = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (f != INVALID_HANDLE_VALUE) {
-          std::string wav((DWORD)GetFileSize(f, nullptr), 0);
-          DWORD rd = 0;
-          ReadFile(f, wav.data(), (DWORD)wav.size(), &rd, nullptr);
-          CloseHandle(f);
-          auto r = gate::Transcrever(g_cfg, wav);
-          if (r.ok && !r.semFala) {
-            inject::Texto(g_cfg, r.texto);
-            history::Add(r.texto, r.jobId, g_cfg.modelo, 0.0);
-          }
-          if (r.ok) {
-            lg::Info("pending reenviado: " + U(std::wstring(fd.cFileName)));
-            DeleteFileW(p.c_str());  // granular: só o arquivo que a gente mesmo gravou
-          }
+        if (f == INVALID_HANDLE_VALUE) continue;
+        std::string wav((DWORD)GetFileSize(f, nullptr), 0);
+        DWORD rd = 0;
+        ReadFile(f, wav.data(), (DWORD)wav.size(), &rd, nullptr);
+        CloseHandle(f);
+        auto r = gate::Transcrever(cfg, wav);
+        if (!r.ok) break;  // gate indisponível: os demais ficam para a próxima subida
+        if (!r.semFala) {
+          WaitNotRecording();
+          inject::Texto(cfg, r.texto);
+          history::Add(r.texto, r.jobId, cfg.modelo, 0.0);
         }
+        lg::Info("pending reenviado: " + U(std::wstring(fd.cFileName)));
+        DeleteFileW(p.c_str());  // granular: só o arquivo que a gente mesmo gravou
       } while (FindNextFileW(hq, &fd));
       FindClose(hq);
-    }
-  }
+    }).detach();
+  };
 
   if (wcsstr(cmd, L"--version") || wcsstr(cmd, L"--help")) {
     lg::Info(std::string("ditado ") + DITADO_VERSION + " — gate: " + U(g_cfg.url));
@@ -370,11 +404,24 @@ int APIENTRY wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
                            g_cfg.autostart = !g_cfg.autostart;
                            g_cfg.Save();
                            SetAutostart(g_cfg.autostart);
+                           lg::Info(std::string("iniciar com o Windows: ") + (g_cfg.autostart ? "ligado" : "desligado"));
                          },
+                         .AutostartOn = [] { return g_cfg.autostart; },
                          .Historico = [] { history::Show(); },
                          .Quit = [] { PostMessageW(FindWindowW(L"ditado.wnd", nullptr), WM_CLOSE, 0, 0); },
                      })) {
     tray::SetTooltip(L"pronto");
+    // Inicialização com o Windows: a entrada do registro é a verdade (o instalador a cria).
+    // Se a opção está ligada e a entrada sumiu ou aponta para um exe que não existe, conserta.
+    const bool registrado = AutostartRegistrado();
+    if (g_cfg.autostart && !registrado) {
+      SetAutostart(true);
+      lg::Info("iniciar com o Windows: entrada recriada");
+    } else if (!g_cfg.autostart && registrado) {
+      g_cfg.autostart = true;
+      g_cfg.Save();
+    }
+    reenviar_pendentes();
   }
 
   MSG m;

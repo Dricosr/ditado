@@ -1,4 +1,4 @@
-﻿# ditado — especificação do sistema
+# ditado — especificação do sistema
 
 **Estado:** versão **0.4.1**, atualizado em **18/12/2026**
 
@@ -87,7 +87,8 @@ O usuário pode gravar novamente enquanto jobs anteriores estão na fila. O work
 | `src/inject.{h,cpp}` | `SendInput` Unicode; modo clipboard + Ctrl+V com restauração; copiar para clipboard |
 | `src/config.{h,cpp}` | `config.json`, defaults, escrita atômica, `Dump()`, `ToQuery()` |
 | `src/settings.{h,cpp}` | janela de Opções (`CreateWindowExW`), lista de dispositivos com nome amigável |
-| `src/tray.{h,cpp}` | ícone, menu, tooltip, balão |
+| `src/tray.{h,cpp}` | ícone (com recriação), menu, tooltip, balão |
+| `src/ui.{h,cpp}` | kit do tema escuro: janela, botões, toggles, campos, listas, menu |
 | `src/log.{h,cpp}` | log diário opcional, WAV de log, cap de 30 arquivos |
 | `src/som.{h,cpp}` | pop in/out e loop de processamento |
 | `src/history.{h,cpp}` | histórico diário JSONL e janela com copiar |
@@ -253,7 +254,7 @@ Arquivo: `%APPDATA%\ditado\config.json` (escrita atômica com temp + `MoveFileEx
 | `tecla` | `ctrl+shift+space` | combo push-to-talk | sim |
 | `modelo` | `small` | `small` / `turbo` / `large-v3` | sim (combo) |
 | `dispositivo` | vazio | id WASAPI; vazio = padrão | sim (combo com nome) |
-| `autostart` | `false` | inicia com o Windows | sim (checkbox) |
+| `autostart` | `true` | inicia com o Windows | sim (toggle) |
 | `log_local` | `true` | log de desenvolvimento | sim (checkbox) |
 | `idioma` | `pt` | idioma de entrada | não |
 | `prompt` | vazio | hotwords/glossário | não |
@@ -296,12 +297,26 @@ Com `log_local=false`, **nada** é escrito em `logs/` ou `audio/`; o histórico 
   1. Opções…
   2. Testar microfone
   3. Histórico do dia…
-  4. Iniciar com o Windows (toggle)
+  4. Iniciar com o Windows (com marca quando ligado)
   5. Sair
+- O menu é desenhado pelo app (owner-draw) no tema escuro, com o cabeçalho `ditado <versão>`.
+- O ícone é recriado quando o Explorer avisa `TaskbarCreated` e, se o `NIM_ADD` falhar (app subindo antes do shell no boot), o app tenta de novo a cada 2 s por até 5 minutos. A janela dona é de nível superior e oculta, não `HWND_MESSAGE`, para receber esse broadcast e ser achada por `FindWindow` (`--quit` e segunda instância).
+- No Windows 11, enquanto o usuário não escolheu (valor `IsPromoted` ausente em `HKCU\Control Panel\NotifyIconSettings\<id>`), o app marca o próprio ícone como visível; uma escolha feita nas Configurações é respeitada.
+- Segunda instância sem argumentos: envia `WM_APP+2` à instância que roda, que abre as Opções.
+- Opções e Histórico não abrem duas vezes: um novo pedido só traz a janela existente para frente.
+- O reenvio de `pending\*.wav` roda em thread própria, depois do ícone: gate fora do ar não atrasa a bandeja.
 - Tooltip: `pronto`, `gravando…`, `transcrevendo… N na fila`, `configurando…`.
 - Balões para erro de microfone e erro do gate.
-- Opções: URL, tecla, modelo, autostart, log local, dispositivo.
-- Histórico: lista + Copiar + Fechar.
+- Opções: URL, tecla, modelo, autostart, log local, dispositivo, em três cartões (Transcrição, Microfone, Sistema).
+- Histórico: lista com hora, modelo e texto quebrado em até 4 linhas; Dia anterior / Dia seguinte; Copiar (botão, Enter, Ctrl+C, duplo clique) e Fechar.
+
+### 13.1 Tema escuro (`src/ui.{h,cpp}`)
+
+Kit único usado por todas as janelas: paleta, fontes Segoe UI, escala de DPI do sistema, barra de título escura (DWM), pintura com buffer duplo e GDI+ para cantos arredondados. Botões, toggles e a caixa das listas suspensas são desenhados pelo app; os campos de texto são `EDIT` sem borda dentro de uma moldura pintada pela janela; rolagens e listas usam o tema `DarkMode_Explorer`. O executável declara Common Controls 6 por manifesto.
+
+### 13.2 Iniciar com o Windows
+
+A entrada `ditado` em `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (`"<exe>" --autostart`) é a fonte da verdade. O instalador a cria (tarefa marcada por padrão) e a desinstalação a remove. Ao subir, o app sincroniza `autostart` do `config.json` com ela e a recria se a opção estiver ligada e a entrada tiver sumido ou apontar para um executável inexistente.
 
 ---
 
@@ -324,7 +339,9 @@ Saída: `build\ditado.exe` (~2,36 MB, com os três WAVs embutidos).
 - `ArchitecturesAllowed=x64compatible`;
 - `SetupIconFile=..\src\icon.ico`;
 - atalho no menu Iniciar com o ícone;
-- `[Run]` abre o app no fim (interativo; `skipifsilent` no silent install);
+- `[Run]` abre o app no fim, também no silent install (a instalação encerra o app e precisa devolvê-lo à bandeja);
+- `[Tasks]`/`[Registry]` registram o início com o Windows;
+- `WizardStyle=modern dynamic`: o assistente acompanha o tema claro/escuro do Windows;
 - copia app e plugin pré-compilado no mesmo instalador;
 - instala o pacote em `%USERPROFILE%\.config\opencode\plugins\opencode-ditado`;
 - preserva configuração, histórico, logs e pending no upgrade.
@@ -431,7 +448,6 @@ ditado/
 
 - Expor os parâmetros avançados do gate na janela de Opções.
 - Configurar volume/arquivo dos sons e permitir desligar o feedback.
-- Navegação por dia no histórico (além de hoje).
 - Retry/backoff explícito para `pending` em vez de só na subida.
 - Teste automatizado da ordem da fila (sem depender de tecla física).
 - Token opcional para o app no gate.

@@ -1,9 +1,11 @@
-﻿#include "history.h"
+#include "history.h"
 #include "config.h"
 #include "inject.h"
 #include "log.h"
+#include "ui.h"
 #include <windows.h>
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <fstream>
 #include <mutex>
 #include <string>
@@ -13,9 +15,10 @@ using json = nlohmann::json;
 
 namespace {
 std::mutex g_mu;
-std::wstring g_today;
 
-constexpr int ID_LIST = 301, ID_COPY = 302, ID_CLOSE = 303, ID_STATUS = 304;
+constexpr int ID_LIST = 301, ID_COPY = 302, ID_CLOSE = 303, ID_PREV = 305, ID_NEXT = 306;
+constexpr int LARGURA = 760, ALTURA = 566, MARGEM = 24;
+constexpr int COL_HORA = 78, MAX_LINHAS = 4;
 
 std::string U(const std::wstring& w) {
   if (w.empty()) return {};
@@ -49,10 +52,16 @@ struct Item {
   std::wstring quando;
   std::wstring texto;
   std::string jobId;
-  std::string modelo;
+  std::wstring modelo;
 };
 
-std::vector<Item> g_itens;
+// Estado da janela (uma por vez).
+HWND g_aberta = nullptr;
+std::vector<Item> g_itens;       // do dia mostrado, do mais antigo para o mais novo
+std::vector<std::wstring> g_dias;  // dias com arquivo, em ordem crescente (sempre inclui hoje)
+size_t g_dia = 0;
+std::wstring g_status;
+RECT g_cartao{}, g_rStatus{}, g_rSub{};
 
 std::vector<Item> LoadDay(const std::wstring& day) {
   std::vector<Item> out;
@@ -68,79 +77,216 @@ std::vector<Item> LoadDay(const std::wstring& day) {
     if (it.texto.empty()) continue;
     it.quando = j.contains("quando") && j["quando"].is_string() ? W(j["quando"].get<std::string>()) : L"";
     it.jobId = j.contains("jobId") && j["jobId"].is_string() ? j["jobId"].get<std::string>() : "";
-    it.modelo = j.contains("modelo") && j["modelo"].is_string() ? j["modelo"].get<std::string>() : "";
+    it.modelo = j.contains("modelo") && j["modelo"].is_string() ? W(j["modelo"].get<std::string>()) : L"";
     out.push_back(std::move(it));
   }
   return out;
 }
 
-void CopiarSelecionado(HWND list, HWND status) {
-  int sel = (int)SendMessageW(list, LB_GETCURSEL, 0, 0);
-  if (sel < 0) { SetWindowTextW(status, L"Selecione um registro."); return; }
-  INT_PTR idx = (INT_PTR)SendMessageW(list, LB_GETITEMDATA, sel, 0);
-  if (idx < 0 || idx >= (INT_PTR)g_itens.size()) return;
-  if (inject::Copiar(g_itens[(size_t)idx].texto))
-    SetWindowTextW(status, L"Copiado para o clipboard.");
-  else
-    SetWindowTextW(status, L"Não consegui copiar.");
+std::vector<std::wstring> ListDays() {
+  std::vector<std::wstring> dias;
+  WIN32_FIND_DATAW fd;
+  HANDLE q = FindFirstFileW((Dir() + L"\\*.jsonl").c_str(), &fd);
+  if (q != INVALID_HANDLE_VALUE) {
+    do {
+      std::wstring n = fd.cFileName;
+      if (n.size() == 14 && std::all_of(n.begin(), n.begin() + 8, [](wchar_t c) { return c >= L'0' && c <= L'9'; }))
+        dias.push_back(n.substr(0, 8));
+    } while (FindNextFileW(q, &fd));
+    FindClose(q);
+  }
+  const std::wstring hoje = Day();
+  if (std::find(dias.begin(), dias.end(), hoje) == dias.end()) dias.push_back(hoje);
+  std::sort(dias.begin(), dias.end());
+  return dias;
 }
 
+std::wstring DataPorExtenso(const std::wstring& d) {
+  SYSTEMTIME st{};
+  st.wYear = (WORD)_wtoi(d.substr(0, 4).c_str());
+  st.wMonth = (WORD)_wtoi(d.substr(4, 2).c_str());
+  st.wDay = (WORD)_wtoi(d.substr(6, 2).c_str());
+  wchar_t b[96]{};
+  if (!GetDateFormatEx(L"pt-BR", 0, &st, L"dddd, d 'de' MMMM 'de' yyyy", b, 96, nullptr))
+    return d.substr(6, 2) + L"/" + d.substr(4, 2) + L"/" + d.substr(0, 4);
+  return b;
+}
+
+std::wstring Subtitulo() {
+  const std::wstring& d = g_dias[g_dia];
+  std::wstring s = (d == Day() ? L"Hoje  ·  " : L"") + DataPorExtenso(d) + L"  ·  ";
+  if (g_itens.empty()) return s + L"nenhum texto";
+  return s + std::to_wstring(g_itens.size()) + (g_itens.size() == 1 ? L" texto" : L" textos");
+}
+
+int LarguraTexto(HWND list) {
+  RECT r;
+  GetWindowRect(list, &r);
+  return (r.right - r.left) - ui::S(COL_HORA) - ui::S(28) - GetSystemMetrics(SM_CXVSCROLL);
+}
+
+void SetStatus(HWND h, const std::wstring& s) {
+  g_status = s;
+  InvalidateRect(h, &g_rStatus, FALSE);
+}
+
+void Copiar(HWND h, HWND list) {
+  int sel = (int)SendMessageW(list, LB_GETCURSEL, 0, 0);
+  if (sel < 0) { SetStatus(h, L"Selecione um texto para copiar."); return; }
+  INT_PTR idx = (INT_PTR)SendMessageW(list, LB_GETITEMDATA, sel, 0);
+  if (idx < 0 || idx >= (INT_PTR)g_itens.size()) return;
+  SetStatus(h, inject::Copiar(g_itens[(size_t)idx].texto) ? L"Copiado para a área de transferência."
+                                                         : L"Não consegui copiar.");
+}
+
+void Carregar(HWND h, HWND list) {
+  g_itens = LoadDay(g_dias[g_dia]);
+  SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+  SendMessageW(list, LB_RESETCONTENT, 0, 0);
+  for (int i = (int)g_itens.size() - 1; i >= 0; --i)  // do mais novo para o mais antigo
+    SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)i);   // sem LBS_HASSTRINGS: o valor é o itemdata
+  SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+  ShowWindow(list, g_itens.empty() ? SW_HIDE : SW_SHOW);
+  if (!g_itens.empty()) {
+    SendMessageW(list, LB_SETCURSEL, 0, 0);
+    SetFocus(list);
+  }
+  EnableWindow(GetDlgItem(h, ID_PREV), g_dia > 0);
+  EnableWindow(GetDlgItem(h, ID_NEXT), g_dia + 1 < g_dias.size());
+  EnableWindow(GetDlgItem(h, ID_COPY), !g_itens.empty());
+  g_status = g_itens.empty() ? L"" : L"Enter, Ctrl+C ou duplo clique copiam o texto selecionado.";
+  InvalidateRect(h, nullptr, FALSE);
+}
+
+void MedirItem(HWND list, MEASUREITEMSTRUCT* mi) {
+  const size_t i = (size_t)mi->itemData;
+  int alt = ui::S(48);
+  if (i < g_itens.size()) {
+    HDC dc = GetDC(list);
+    const int linha = ui::TextHeight(dc, L"Ag", 1000, ui::Fonte::Corpo, DT_SINGLELINE);
+    int th = ui::TextHeight(dc, g_itens[i].texto, LarguraTexto(list), ui::Fonte::Corpo,
+                            DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+    ReleaseDC(list, dc);
+    th = (std::min)(th, linha * MAX_LINHAS);
+    alt = (std::max)(ui::S(48), th + ui::S(24));
+  }
+  mi->itemHeight = (UINT)(std::min)(alt, 255);  // limite do LISTBOX
+}
+
+void DesenharItem(const DRAWITEMSTRUCT* d) {
+  FillRect(d->hDC, &d->rcItem, ui::Brush(ui::cor::Cartao));
+  const size_t i = (size_t)d->itemData;
+  if (d->itemID == (UINT)-1 || i >= g_itens.size()) return;
+  const Item& it = g_itens[i];
+  const bool sel = (d->itemState & ODS_SELECTED) != 0;
+  RECT r = d->rcItem;
+  if (sel) {
+    RECT s{r.left + ui::S(2), r.top + ui::S(2), r.right - ui::S(4), r.bottom - ui::S(2)};
+    ui::RoundRect(d->hDC, s, ui::S(7), ui::cor::Selecao, ui::cor::Selecao, false);
+    RECT barra{s.left + ui::S(4), s.top + ui::S(10), s.left + ui::S(7), s.bottom - ui::S(10)};
+    ui::RoundRect(d->hDC, barra, ui::S(2), ui::cor::Destaque, ui::cor::Destaque, false);
+  } else {
+    RECT l{r.left + ui::S(14), r.bottom - 1, r.right - ui::S(14), r.bottom};
+    FillRect(d->hDC, &l, ui::Brush(ui::cor::Borda));
+  }
+  RECT hora{r.left + ui::S(18), r.top + ui::S(11), r.left + ui::S(COL_HORA + 10), r.top + ui::S(30)};
+  ui::Text(d->hDC, it.quando, hora, ui::Fonte::Negrito, sel ? ui::cor::Texto : ui::cor::Suave,
+           DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+  RECT mod{hora.left, hora.bottom - ui::S(1), hora.right, hora.bottom + ui::S(15)};
+  ui::Text(d->hDC, it.modelo, mod, ui::Fonte::Pequena, ui::cor::Suave, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+  RECT t{r.left + ui::S(COL_HORA + 14), r.top + ui::S(11), r.right - ui::S(14), r.bottom - ui::S(11)};
+  ui::Text(d->hDC, it.texto, t, ui::Fonte::Corpo, ui::cor::Texto,
+           DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX);
+}
+
+RECT R(int x, int y, int cx, int cy) { return RECT{ui::S(x), ui::S(y), ui::S(x + cx), ui::S(y + cy)}; }
+
 LRESULT CALLBACK Wnd(HWND h, UINT m, WPARAM w, LPARAM l) {
-  static HWND list = nullptr, status = nullptr;
+  static HWND list = nullptr;
+  LRESULT res = 0;
   switch (m) {
     case WM_CREATE: {
-      HFONT f = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-      g_today = Day();
-      g_itens = LoadDay(g_today);
-      std::wstring cab = L"Histórico de " + g_today.substr(0, 4) + L"-" + g_today.substr(4, 2) +
-                         L"-" + g_today.substr(6, 2) + L" — " + std::to_wstring(g_itens.size()) + L" texto(s)";
-      HWND lbl = CreateWindowExW(0, L"STATIC", cab.c_str(), WS_CHILD | WS_VISIBLE,
-                                 12, 10, 740, 20, h, nullptr, nullptr, nullptr);
-      SendMessageW(lbl, WM_SETFONT, (WPARAM)f, TRUE);
-      list = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"",
-                             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_NOINTEGRALHEIGHT,
-                             12, 36, 740, 440, h, (HMENU)(INT_PTR)ID_LIST, nullptr, nullptr);
-      SendMessageW(list, WM_SETFONT, (WPARAM)f, TRUE);
-      // carrega do mais novo para o mais antigo
-      for (int i = (int)g_itens.size() - 1; i >= 0; --i) {
-        std::wstring texto = g_itens[(size_t)i].quando + L"  —  " + g_itens[(size_t)i].texto;
-        if (texto.size() > 180) texto = texto.substr(0, 180) + L"…";
-        int idx = (int)SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)texto.c_str());
-        SendMessageW(list, LB_SETITEMDATA, idx, (LPARAM)i);
-      }
-      if (g_itens.empty()) {
-        int idx = (int)SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)L"Nenhum texto transcrito hoje.");
-        SendMessageW(list, LB_SETITEMDATA, idx, (LPARAM)-1);
-      }
-      status = CreateWindowExW(0, L"STATIC", L"Selecione um registro e clique em Copiar.",
-                               WS_CHILD | WS_VISIBLE, 12, 490, 460, 20, h, (HMENU)(INT_PTR)ID_STATUS, nullptr, nullptr);
-      SendMessageW(status, WM_SETFONT, (WPARAM)f, TRUE);
-      auto Btn = [&](const wchar_t* t, int id, int x, int cx) {
-        HWND b = CreateWindowExW(0, L"BUTTON", t, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                 x, 484, cx, 26, h, (HMENU)(INT_PTR)id, nullptr, nullptr);
-        SendMessageW(b, WM_SETFONT, (WPARAM)f, TRUE);
-      };
-      Btn(L"Copiar", ID_COPY, 560, 90);
-      Btn(L"Fechar", ID_CLOSE, 660, 90);
+      using namespace ui;
+      const int w0 = LARGURA - 2 * MARGEM;
+      g_rSub = R(MARGEM, 50, w0 - 220, 18);
+      AddButton(h, ID_PREV, L"Dia anterior", R(LARGURA - MARGEM - 2 * 104 - 8, 26, 104, 32), Botao::Secundario, cor::Fundo);
+      AddButton(h, ID_NEXT, L"Dia seguinte", R(LARGURA - MARGEM - 104, 26, 104, 32), Botao::Secundario, cor::Fundo);
+      g_cartao = R(MARGEM, 84, w0, 402);
+      RECT lr{g_cartao.left + S(6), g_cartao.top + S(6), g_cartao.right - S(4), g_cartao.bottom - S(6)};
+      list = AddList(h, ID_LIST, lr, cor::Cartao, LBS_OWNERDRAWVARIABLE | LBS_WANTKEYBOARDINPUT);
+      const int by = 84 + 402 + 22;
+      g_rStatus = R(MARGEM, by, w0 - 250, 34);
+      AddButton(h, ID_CLOSE, L"Fechar", R(LARGURA - MARGEM - 2 * 108 - 10, by, 108, 34), Botao::Secundario, cor::Fundo);
+      AddButton(h, ID_COPY, L"Copiar", R(LARGURA - MARGEM - 108, by, 108, 34), Botao::Primario, cor::Fundo);
+      g_dias = ListDays();
+      g_dia = g_dias.size() - 1;
+      for (size_t i = 0; i < g_dias.size(); ++i)
+        if (g_dias[i] == Day()) g_dia = i;
+      Carregar(h, list);
       return 0;
     }
-    case WM_COMMAND:
-      if (HIWORD(w) == BN_CLICKED && LOWORD(w) == ID_COPY) {
-        CopiarSelecionado(list, status);
+    case WM_PAINT:
+      ui::Paint(h, ui::cor::Fundo, [](ui::Canvas& c) {
+        ui::Text(c.dc, L"Histórico", R(MARGEM, 20, 300, 28), ui::Fonte::Titulo, ui::cor::Texto);
+        ui::Text(c.dc, Subtitulo(), g_rSub, ui::Fonte::Pequena, ui::cor::Suave,
+                 DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        ui::RoundRect(c.dc, g_cartao, ui::S(10), ui::cor::Cartao, ui::cor::Borda);
+        if (g_itens.empty()) {
+          RECT a = g_cartao, b = g_cartao;
+          a.bottom = (g_cartao.top + g_cartao.bottom) / 2;
+          b.top = a.bottom + ui::S(4);
+          ui::Text(c.dc, L"Nenhum texto transcrito neste dia", a, ui::Fonte::Negrito, ui::cor::Texto,
+                   DT_CENTER | DT_SINGLELINE | DT_BOTTOM);
+          ui::Text(c.dc, L"Os ditados concluídos aparecem aqui para copiar depois.", b, ui::Fonte::Pequena,
+                   ui::cor::Suave, DT_CENTER | DT_SINGLELINE | DT_TOP);
+        }
+        ui::Text(c.dc, g_status, g_rStatus, ui::Fonte::Pequena, ui::cor::Suave,
+                 DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+      });
+      return 0;
+    case WM_MEASUREITEM:
+      if (((MEASUREITEMSTRUCT*)l)->CtlType == ODT_LISTBOX) {
+        MedirItem(GetDlgItem(h, ID_LIST), (MEASUREITEMSTRUCT*)l);
+        return TRUE;
+      }
+      break;
+    case WM_DRAWITEM:
+      if (((DRAWITEMSTRUCT*)l)->CtlType == ODT_LISTBOX) {
+        DesenharItem((DRAWITEMSTRUCT*)l);
+        return TRUE;
+      }
+      break;
+    case WM_VKEYTOITEM:
+      if (LOWORD(w) == 'C' && GetKeyState(VK_CONTROL) < 0) {
+        Copiar(h, list);
+        return -2;
+      }
+      return -1;
+    case WM_COMMAND: {
+      ui::HandleMessage(h, m, w, l, &res);
+      const int id = LOWORD(w), cod = HIWORD(w);
+      if (id == ID_LIST) {
+        if (cod == LBN_DBLCLK) Copiar(h, list);
         return 0;
       }
-      if (HIWORD(w) == BN_CLICKED && LOWORD(w) == ID_CLOSE) { DestroyWindow(h); return 0; }
-      if (HIWORD(w) == LBN_DBLCLK) { CopiarSelecionado(list, status); return 0; }
+      if (cod != BN_CLICKED) return 0;
+      if (id == ID_COPY || id == IDOK) Copiar(h, list);
+      else if (id == ID_CLOSE || id == IDCANCEL) DestroyWindow(h);
+      else if (id == ID_PREV && g_dia > 0) { --g_dia; Carregar(h, list); }
+      else if (id == ID_NEXT && g_dia + 1 < g_dias.size()) { ++g_dia; Carregar(h, list); }
       return 0;
+    }
     case WM_CLOSE:
       DestroyWindow(h);
       return 0;
-    case WM_DESTROY:
-      PostQuitMessage(0);
-      return 0;
-    default:
-      return DefWindowProcW(h, m, w, l);
+    case WM_NCDESTROY:
+      g_aberta = nullptr;
+      list = nullptr;
+      ui::WakeModal();
+      break;
   }
+  if (ui::HandleMessage(h, m, w, l, &res)) return res;
+  return DefWindowProcW(h, m, w, l);
 }
 }  // namespace
 
@@ -181,34 +327,28 @@ void Add(const std::wstring& texto, const std::string& jobId, const std::string&
 }
 
 void Show() {
+  if (g_aberta) {  // já aberta: só traz para frente
+    SetForegroundWindow(g_aberta);
+    return;
+  }
+  ui::InitProcess();
   static bool once = false;
   if (!once) {
-    WNDCLASSEXW wc{
-        .cbSize = sizeof(wc),
-        .lpfnWndProc = Wnd,
-        .hInstance = GetModuleHandleW(nullptr),
-        .hIcon = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101), IMAGE_ICON, 0, 0, LR_SHARED),
-        .lpszClassName = L"ditado.historico",
-        .hIconSm = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101), IMAGE_ICON, 16, 16, 0)};
+    HINSTANCE hi = GetModuleHandleW(nullptr);
+    WNDCLASSEXW wc{.cbSize = sizeof(wc), .lpfnWndProc = Wnd, .hInstance = hi,
+                   .hIcon = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(101), IMAGE_ICON, 0, 0, LR_SHARED),
+                   .hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512) /*IDC_ARROW*/),
+                   .lpszClassName = L"ditado.historico",
+                   .hIconSm = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(101), IMAGE_ICON, 16, 16, 0)};
     RegisterClassExW(&wc);
     once = true;
   }
-  HWND h = CreateWindowExW(WS_EX_DLGMODALFRAME, L"ditado.historico", L"ditado — histórico do dia",
-                           WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-                           CW_USEDEFAULT, CW_USEDEFAULT, 790, 540,
-                           nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+  HWND h = ui::CreateDarkWindow(L"ditado.historico", L"ditado - histórico", LARGURA, ALTURA, nullptr, nullptr);
   if (!h) {
     lg::Error("janela de histórico falhou: " + std::to_string((int)GetLastError()));
     return;
   }
-  ShowWindow(h, SW_SHOW);
-  UpdateWindow(h);
-  MSG m;
-  while (GetMessageW(&m, nullptr, 0, 0)) {
-    if (!IsDialogMessageW(h, &m)) {
-      TranslateMessage(&m);
-      DispatchMessageW(&m);
-    }
-  }
+  g_aberta = h;
+  ui::RunModal(h);
 }
 }  // namespace history

@@ -59,12 +59,12 @@ Artefato:
 
 `build\installer\ditado-setup.exe`
 
-Tamanho: 3.094.266 bytes.
+Tamanho: 3.357.987 bytes.
 
 SHA-256:
 
 ```text
-2ec39620b583eaf3f887bf760b5b6be4f2052667eadfedc14a07827d214e3ff0
+fc836dbf6f6c70db921697a5084d8e65829959b9783dde737045b24b6135b876
 ```
 
 O arquivo `ditado-setup.exe.sha256` foi comparado com o hash do binário e confere.
@@ -151,6 +151,19 @@ Validação final:
 - o prompt não foi enviado automaticamente.
 
 A inserção só funciona se o comando tiver `editable: true`, necessário para aceitar o atalho com o editor focado.
+
+## Bandeja, início com o Windows e tema escuro
+
+Em 18/12/2026 o app da bandeja não estava rodando: a instalação silenciosa o encerrava e, por `skipifsilent`, não o reabria. Verificações após a correção:
+
+- instalação `/VERYSILENT`: código 0 e `ditado.exe --autostart` rodando ao final;
+- `HKCU\...\Run\ditado` = `"%LOCALAPPDATA%\Programs\ditado\ditado.exe" --autostart`;
+- log `ícone marcado como visível na barra de tarefas` e `IsPromoted=1`; ícone conferido em captura da barra de tarefas, fora do menu `^`;
+- broadcast `TaskbarCreated` simulado: log `barra de tarefas recriada: recolocando o ícone`;
+- segunda instância sem argumentos abriu as Opções na instância existente, sem criar outro processo;
+- Opções (`--selftest`), Histórico (`--historico`), lista suspensa e menu da bandeja conferidos por captura de tela no tema escuro.
+
+O início no boot em si não foi exercitado com uma reinicialização da máquina.
 
 ## Observação de dependências
 
