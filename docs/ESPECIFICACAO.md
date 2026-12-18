@@ -1,6 +1,6 @@
 ﻿# ditado — especificação do sistema
 
-**Estado:** versão **0.4.0**, atualizado em **17/12/2026**
+**Estado:** versão **0.4.1**, atualizado em **18/12/2026**
 
 **Repositório:** <https://github.com/Dricosr/ditado>, **Release:** v0.4.0 em preparação
 **Licença:** MIT (ver `LICENSE`).
@@ -335,7 +335,7 @@ Build completo:
 powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 ```
 
-Saídas: `build\installer\ditado-setup.exe` e o respectivo `.sha256`. Release em preparação: **v0.4.0**.
+Saídas: `build\installer\ditado-setup.exe` e o respectivo `.sha256`. Release em preparação: **v0.4.1**.
 
 ---
 
@@ -397,6 +397,7 @@ O binário `tools/gate-test/bin/pub/T.exe` é publicado para `win-x64` **framewo
 | 0.3.0 | pop in/out, loop de processamento, fila de vários ditados na ordem e histórico diário com copiar |
 | 0.3.1 | fim das notificações repetidas de microfone (auto-repeat do keydown e uma notificação por falha) |
 | 0.4.0 | plugin do OpenCode Desktop, bridge JSON, inserção no composer e instalador único |
+| 0.4.1 | GUI migrada para Psychoscript/Rune com `plugin.toml`, sem bundle Electron |
 
 ---
 
@@ -487,9 +488,9 @@ O bridge não lê nem reenvia `pending`, evitando inserir áudio antigo em uma c
 
 ### 21.4 Plugin e instalação
 
-O pacote `opencode-ditado` contém a parte de servidor e o bundle `./gui-experimental`. Seu código-fonte fica no repositório independente `Dricosr/opencode-plugins`, em `plugins/opencode-ditado`; não faz mais parte da árvore deste repositório. O processo principal do plugin inicia o executável instalado em `%LOCALAPPDATA%\Programs\ditado\ditado.exe`. O `ComposerPill` controla início, parada, estados e erros. A inserção usa `composer.insert`, preserva o texto existente e não envia o prompt.
+O pacote `opencode-ditado` contém a parte de servidor e a GUI Psychoscript em `gui/plugin.toml`. Seu código-fonte fica no repositório independente `Dricosr/opencode-plugins`, em `plugins/opencode-ditado`; não faz mais parte da árvore deste repositório. A janela do plugin inicia o executável instalado em `%LOCALAPPDATA%\Programs\ditado\ditado.exe`. O `ComposerPill` controla início, parada, estados e erros. A inserção usa `Composer.InsertText`, preserva o texto existente e não envia o prompt. A GUI antiga baseada em bundle Electron `.cjs` foi removida na versão 0.4.1 porque o Rune não a aceita mais.
 
-O Inno Setup copia o pacote já compilado para `%USERPROFILE%\.config\opencode\plugins\opencode-ditado`. Não há instalação npm no usuário final. Upgrade e desinstalação removem somente esse diretório gerenciado; `%APPDATA%\ditado` continua preservado.
+O Inno Setup copia o pacote já compilado para `%USERPROFILE%\.config\opencode\plugins\opencode-ditado` e a GUI para `%APPDATA%\rune-opencode.stable\plugins\ditado`. Não há instalação npm no usuário final. Upgrade e desinstalação removem somente esses diretórios gerenciados; `%APPDATA%\ditado` continua preservado.
 
 ### 21.5 Testes
 

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-  [string]$Version = "0.4.0",
+  [string]$Version = "0.4.1",
   [string]$PluginRoot = "",
   [switch]$SkipTests
 )
@@ -77,10 +77,11 @@ try {
 
   $stage = Join-Path $build "plugin-package"
   if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-  New-Item -ItemType Directory -Force -Path (Join-Path $stage "src"), (Join-Path $stage "dist") | Out-Null
+  New-Item -ItemType Directory -Force -Path (Join-Path $stage "src") | Out-Null
   Copy-Item -LiteralPath (Join-Path $plugin "package.json") -Destination $stage
   Copy-Item -LiteralPath (Join-Path $plugin "src\server.ts") -Destination (Join-Path $stage "src")
-  Copy-Item -LiteralPath (Join-Path $plugin "dist\gui-experimental.cjs") -Destination (Join-Path $stage "dist")
+  Copy-Item -LiteralPath (Join-Path $plugin "gui") -Destination $stage -Recurse
+  Remove-Item -LiteralPath (Join-Path $stage "gui\tsconfig.json") -ErrorAction SilentlyContinue
 
   $isccCandidates = @(
     "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",

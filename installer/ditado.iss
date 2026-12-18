@@ -1,6 +1,6 @@
 ﻿; instalador do ditado - app Windows e plugin OpenCode, por usuário e sem elevação
 #ifndef MyAppVersion
-#define MyAppVersion "0.4.0"
+#define MyAppVersion "0.4.1"
 #endif
 
 [Setup]
@@ -31,10 +31,12 @@ Name: "ptbr"; MessagesFile: "compiler:Languages\Portuguese.isl"
 
 [InstallDelete]
 Type: filesandordirs; Name: "{%USERPROFILE}\.config\opencode\plugins\opencode-ditado"
+Type: filesandordirs; Name: "{userappdata}\rune-opencode.stable\plugins\ditado"
 
 [Files]
 Source: "..\build\ditado.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\plugin-package\*"; DestDir: "{%USERPROFILE}\.config\opencode\plugins\opencode-ditado"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\build\plugin-package\gui\*"; DestDir: "{userappdata}\rune-opencode.stable\plugins\ditado"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\ditado"; Filename: "{app}\ditado.exe"; Comment: "Ditado por voz no gate"
@@ -45,6 +47,7 @@ Filename: "{app}\ditado.exe"; Description: "Abrir o ditado agora"; Flags: nowait
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Programs\ditado"
 Type: filesandordirs; Name: "{%USERPROFILE}\.config\opencode\plugins\opencode-ditado"
+Type: filesandordirs; Name: "{userappdata}\rune-opencode.stable\plugins\ditado"
 
 [Code]
 procedure ShutdownDitado;

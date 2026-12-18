@@ -1,8 +1,8 @@
 # Evidências de teste do Ditado para OpenCode
 
 Data: 17/12/2026
-Versão: 0.4.0
-OpenCode Desktop e CLI: 2.5.1
+Versão: 0.4.1
+OpenCode Desktop/Rune: 2.6.3
 
 ## Build completo
 
@@ -59,12 +59,12 @@ Artefato:
 
 `build\installer\ditado-setup.exe`
 
-Tamanho: 3.094.978 bytes.
+Tamanho: 3.094.266 bytes.
 
 SHA-256:
 
 ```text
-788ebf34f786ba7220f2ec0e352624deaa354c4532cbbae3d6c212ee1006aee5
+2ec39620b583eaf3f887bf760b5b6be4f2052667eadfedc14a07827d214e3ff0
 ```
 
 O arquivo `ditado-setup.exe.sha256` foi comparado com o hash do binário e confere.
@@ -133,6 +133,24 @@ A separação foi validada da seguinte forma:
 - bundle instalado e bundle do novo repositório com SHA-256 `6a45a24707938101a3b77b2e803d32d41e90ae71a833472c0dc7930ef9b228cc` nos dois locais;
 - `test:native` aprovado novamente usando o executável instalado;
 - `PluginRoot` e `OPENCODE_DITADO_PLUGIN_DIR` permitem outros layouts de checkout.
+
+## Migração Rune/Psychoscript e E2E final
+
+Em 18/12/2026, o Rune passou a rejeitar o antigo bundle Electron `.cjs` com o aviso `legacy Electron .cjs GUI bundle is no longer supported; migrate to Psychoscript plugin.toml`. A GUI foi reescrita para `gui/plugin.toml` e JavaScript CommonJS, sem Vite e sem Solid.
+
+Validação final:
+
+- typecheck da GUI e do servidor: aprovado;
+- 5 testes do adaptador Psychoscript: aprovados;
+- E2E nativo com `gui/bridge.js` e `ditado.exe` real: aprovado;
+- cena `Composer/Dictation` com `Start dictation` visível: aprovada;
+- instalação em `%USERPROFILE%\.config\opencode\plugins\opencode-ditado` e `%APPDATA%\rune-opencode.stable\plugins\ditado`;
+- prompt de confiança `Enable plugin "Ditado"?` aceito com a capacidade `process`;
+- atalho `Ctrl+Shift+M` iniciou e encerrou a gravação com o composer focado;
+- `Composer.InsertText` inseriu `Teste de ditado no OpenCode.` no prompt real;
+- o prompt não foi enviado automaticamente.
+
+A inserção só funciona se o comando tiver `editable: true`, necessário para aceitar o atalho com o editor focado.
 
 ## Observação de dependências
 
