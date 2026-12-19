@@ -408,6 +408,22 @@ int APIENTRY wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
                          },
                          .AutostartOn = [] { return g_cfg.autostart; },
                          .Historico = [] { history::Show(); },
+                         .Parear = [] {
+                           static std::atomic<bool> emCurso{false};
+                           if (emCurso.exchange(true)) return;
+                           std::thread([] {
+                             const std::string erro = gate::Parear(g_cfg, [](const std::wstring& codigo) {
+                               tray::Balloon(L"ditado · pareamento", L"Aprove em hub.iforge.org/gate. Código: " + codigo);
+                               std::thread([codigo] {
+                                 MessageBoxW(nullptr, (L"Abra hub.iforge.org/gate e aprove o pedido \"gate-app · ditado\".\n\nCódigo: " + codigo + L"\n\nO pedido vale 15 minutos.").c_str(),
+                                             L"ditado · parear com o Gate", MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+                               }).detach();
+                             });
+                             tray::Balloon(L"ditado", erro.empty() ? L"Pareado com o Gate. Fora de casa, o ditado usa o Gate." : W("Pareamento: " + erro));
+                             emCurso = false;
+                           }).detach();
+                         },
+                         .Pareado = [] { return gate::Pareado(); },
                          .Quit = [] { PostMessageW(FindWindowW(L"ditado.wnd", nullptr), WM_CLOSE, 0, 0); },
                      })) {
     tray::SetTooltip(L"pronto");

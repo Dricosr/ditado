@@ -115,17 +115,25 @@ Arquivo: `%APPDATA%\ditado\config.json` (escrita atômica).
 
 | Campo | Default | Para quê |
 |---|---|---|
-| `url` | `http://192.168.18.150:3070` | endereço do gate |
+| `url` | `http://192.168.18.131:3060` | endereço local (EP2 direto, rede de casa) |
 | `tecla` | `ctrl+shift+space` | combinação push-to-talk |
 | `modelo` | `small` | `small` / `turbo` / `large-v3` |
 | `dispositivo` | vazio = padrão | id WASAPI; a UI lista o nome amigável (ex.: `Microphone (UGREEN Camera)`) |
 | `autostart` | `true` | inicia com o Windows (entrada `ditado` em `HKCU\...\Run`, que é a fonte da verdade) |
 | `log_local` | `true` | log de desenvolvimento (liga/desliga tudo) |
 
+### Local primeiro, Gate como reserva
+
+O app chama primeiro o endereço **local** (`url`, a EP2 na rede de casa: mais rápido e sem internet). Se ele não conecta em 1,5 s ou responde 5xx, o mesmo áudio vai para o **Gate** no Hub (`url_reserva`, padrão `https://hub.iforge.org/api/gate`), no mesmo contrato `/v1/transcricao`. O Hub repassa para o nó com o motor de transcrição (hoje a EP2), então fora de casa o ditado continua funcionando.
+
+Para usar a reserva, pareie uma vez: **bandeja → Parear com o Gate…**. O app mostra um código; aprove o pedido `gate-app · ditado` em `hub.iforge.org/gate`. A chave fica em `%APPDATA%\ditado\gate.key`, cifrada com DPAPI (só o seu usuário do Windows lê). `reserva: false` no `config.json` desliga a reserva.
+
 ### Campos avançados do gate (no `config.json`)
 
 | Campo | Default | Nota |
 |---|---|---|
+| `url_reserva` | `https://hub.iforge.org/api/gate` | Gate (Hub) usado quando o local falha |
+| `reserva` | `true` | liga/desliga a reserva pelo Gate |
 | `idioma` | `pt` | idioma de entrada; o gate não traduz |
 | `prompt` | vazio | glossário/hotwords |
 | `threshold` | `0.5` | VAD do gate |

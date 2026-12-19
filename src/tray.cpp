@@ -66,6 +66,7 @@ void Menu(HWND h) {
       {.id = 3, .texto = L"Histórico…"},
       {.id = 2, .texto = L"Testar microfone"},
       {},
+      {.id = 6, .texto = L"Parear com o Gate…", .marcado = g_a.Pareado && g_a.Pareado()},
       {.id = 4, .texto = L"Iniciar com o Windows", .marcado = g_a.AutostartOn && g_a.AutostartOn()},
       {},
       {.id = 5, .texto = L"Sair"},
@@ -76,6 +77,7 @@ void Menu(HWND h) {
     case 3: if (g_a.Historico) g_a.Historico(); break;
     case 4: if (g_a.ToggleAutostart) g_a.ToggleAutostart(); break;
     case 5: if (g_a.Quit) g_a.Quit(); break;
+    case 6: if (g_a.Parear) g_a.Parear(); break;
   }
 }
 
