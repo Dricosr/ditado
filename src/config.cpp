@@ -56,6 +56,10 @@ Config Config::Load() {
   json j = json::parse(f, nullptr, false);
   if (j.is_discarded()) { lg::Error("config.json ilegível — usando defaults"); return c; }
   if (j.contains("url")) c.url = W(j["url"].get<std::string>());
+  // A ai-node não atende mais transcrição: quem ainda aponta para o gate antigo vai para a EP2.
+  if (c.url == L"http://192.168.18.150:3070") c.url = L"http://192.168.18.131:3060";
+  if (j.contains("url_reserva") && j["url_reserva"].is_string()) c.url_reserva = W(j["url_reserva"].get<std::string>());
+  GetB(j, "reserva", c.reserva);
   GetB(j, "palavras", c.palavras);
   GetB(j, "mostrar_sem_fala", c.mostrar_sem_fala);
   GetB(j, "autostart", c.autostart);
@@ -73,7 +77,7 @@ Config Config::Load() {
 
 std::string Config::Dump() const {
   json j;
-  j["url"] = U(url); j["idioma"] = idioma; j["modelo"] = modelo; j["prompt"] = prompt;
+  j["url"] = U(url); j["url_reserva"] = U(url_reserva); j["reserva"] = reserva; j["idioma"] = idioma; j["modelo"] = modelo; j["prompt"] = prompt;
   j["threshold"] = threshold; j["min_silence_ms"] = min_silence_ms;
   j["speech_pad_ms"] = speech_pad_ms; j["max_speech_s"] = max_speech_s;
   j["palavras"] = palavras; j["beam"] = beam; j["label"] = label; j["timeout_ms"] = timeout_ms;
