@@ -32,12 +32,17 @@ struct Http {
 
 // Uma chamada HTTP(S) com WinInet. connectMs curto no endereço local: se a EP2 não está
 // na rede (fora de casa), o app desiste rápido e vai para o Gate.
+// Os handles ficam com o Abort: quem interrompe (Fire) e quem termina (Release) fecham os
+// mesmos handles uma única vez, sob o mesmo mutex.
 Http Call(const wchar_t* method, const std::wstring& url, const std::wstring& headers, const std::string& body,
-          DWORD connectMs, DWORD receiveMs) {
+          DWORD connectMs, DWORD receiveMs, gate::Abort* abort = nullptr) {
   Http out;
+  gate::Abort local;
+  gate::Abort& ab = abort ? *abort : local;
   const std::wstring ua = U8(std::string("Ditado/") + DITADO_VERSION + " (Windows 11)");
   HINTERNET s = InternetOpenW(ua.c_str(), INTERNET_OPEN_TYPE_PRECONFIG, nullptr, nullptr, 0);
   if (!s) { out.erro = "InternetOpen " + std::to_string(GetLastError()); return out; }
+  if (!ab.Hold(0, s)) { out.erro = "cancelado"; return out; }
   InternetSetOptionW(s, INTERNET_OPTION_CONNECT_TIMEOUT, &connectMs, 4);
   InternetSetOptionW(s, INTERNET_OPTION_RECEIVE_TIMEOUT, &receiveMs, 4);
   InternetSetOptionW(s, INTERNET_OPTION_SEND_TIMEOUT, &receiveMs, 4);
@@ -47,13 +52,15 @@ Http Call(const wchar_t* method, const std::wstring& url, const std::wstring& he
   u.lpszUrlPath = path; u.dwUrlPathLength = 2047;
   if (!InternetCrackUrlW(url.c_str(), (DWORD)url.size(), 0, &u)) {
     out.erro = "url inválida: " + W8(url);
-    InternetCloseHandle(s);
+    ab.Release();
     return out;
   }
   const bool https = u.nScheme == INTERNET_SCHEME_HTTPS;
   HINTERNET c = InternetConnectW(s, u.lpszHostName, u.nPort, nullptr, nullptr, INTERNET_SERVICE_HTTP, 0, 0);
+  if (c && !ab.Hold(1, c)) c = nullptr;
   DWORD flags = INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_RELOAD | INTERNET_FLAG_KEEP_CONNECTION | (https ? INTERNET_FLAG_SECURE : 0);
   HINTERNET req = c ? HttpOpenRequestW(c, method, u.lpszUrlPath, nullptr, nullptr, nullptr, flags, 0) : nullptr;
+  if (req && !ab.Hold(2, req)) req = nullptr;
   if (req && HttpSendRequestW(req, headers.empty() ? nullptr : headers.c_str(), (DWORD)headers.size(),
                               body.empty() ? nullptr : (void*)body.data(), (DWORD)body.size())) {
     DWORD code = 0, len = sizeof(code);
@@ -65,9 +72,11 @@ Http Call(const wchar_t* method, const std::wstring& url, const std::wstring& he
   } else {
     out.erro = "rede: " + std::to_string(GetLastError());
   }
-  if (req) InternetCloseHandle(req);
-  if (c) InternetCloseHandle(c);
-  InternetCloseHandle(s);
+  ab.Release();
+  if (ab.Fired()) {  // interrompido no meio: o que chegou não vale como resposta
+    out = Http{};
+    out.erro = "cancelado";
+  }
   return out;
 }
 
@@ -122,7 +131,7 @@ std::wstring Trim(std::wstring s) {
 
 // Uma tentativa num endereço: devolve o Result do contrato do gate.
 gate::Result Tentar(const Config& cfg, const std::wstring& base, const std::string& key, const std::string& wav,
-                    DWORD connectMs, const char* via) {
+                    DWORD connectMs, const char* via, gate::Abort* abort) {
   gate::Result r;
   r.via = via;
   const std::wstring url = Trim(base) + L"/v1/transcricao?" + U8(cfg.ToQuery());  // query é ascii puro
@@ -130,8 +139,14 @@ gate::Result Tentar(const Config& cfg, const std::wstring& base, const std::stri
   if (!key.empty()) hdr += L"X-Agent-Key: " + U8(key) + L"\r\n";
   if (lg::Verbose())
     lg::Info(std::string("→ enviado (") + via + "): POST " + W8(url) + " corpo=" + std::to_string(wav.size()) + " bytes");
-  const Http h = Call(L"POST", url, hdr, wav, connectMs, (DWORD)cfg.timeout_ms + 5000);
+  const Http h = Call(L"POST", url, hdr, wav, connectMs, (DWORD)cfg.timeout_ms + 5000, abort);
   r.status = h.status;
+  if (abort && abort->Fired()) {
+    r.erro = "cancelado";
+    r.detail = "transcrição interrompida";
+    if (lg::Verbose()) lg::Info(std::string("interrompido (") + via + "): pedido abandonado antes da resposta");
+    return r;
+  }
   if (h.status == 0) {
     r.erro = "conexao";
     r.detail = h.erro + " url=" + W8(Trim(base));
@@ -163,8 +178,44 @@ bool Reserva(const gate::Result& r) {
 }  // namespace
 
 namespace gate {
-Result Transcrever(const Config& cfg, const std::string& wav) {
-  Result local = Tentar(cfg, cfg.url, {}, wav, 1500, "local");
+void Abort::CloseAll() {
+  // Da requisição para a sessão: fechar a requisição é o que solta a chamada bloqueada.
+  for (int i = 2; i >= 0; i--) {
+    if (handles_[i]) InternetCloseHandle((HINTERNET)handles_[i]);
+    handles_[i] = nullptr;
+  }
+}
+
+void Abort::Fire() {
+  std::lock_guard lock(mu_);
+  fired_ = true;
+  CloseAll();
+}
+
+bool Abort::Fired() const {
+  std::lock_guard lock(mu_);
+  return fired_;
+}
+
+bool Abort::Hold(int slot, void* handle) {
+  std::lock_guard lock(mu_);
+  if (fired_) {
+    InternetCloseHandle((HINTERNET)handle);
+    CloseAll();
+    return false;
+  }
+  handles_[slot] = handle;
+  return true;
+}
+
+void Abort::Release() {
+  std::lock_guard lock(mu_);
+  CloseAll();
+}
+
+Result Transcrever(const Config& cfg, const std::string& wav, Abort* abort) {
+  Result local = Tentar(cfg, cfg.url, {}, wav, 1500, "local", abort);
+  if (abort && abort->Fired()) return local;  // interrompido: não vai para a reserva
   if (!Reserva(local) || !cfg.reserva || cfg.url_reserva.empty()) return local;
   const std::string key = LoadKey();
   if (key.empty()) {
@@ -173,7 +224,7 @@ Result Transcrever(const Config& cfg, const std::string& wav) {
     return local;
   }
   lg::Info("local falhou (" + local.erro + " " + local.detail + "): tentando o Gate");
-  Result viaGate = Tentar(cfg, cfg.url_reserva, key, wav, 8000, "gate");
+  Result viaGate = Tentar(cfg, cfg.url_reserva, key, wav, 8000, "gate", abort);
   if (!viaGate.ok && viaGate.status == 0) viaGate.detail = "local: " + local.erro + " · gate: " + viaGate.detail;
   return viaGate;
 }

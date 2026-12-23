@@ -294,6 +294,7 @@ Detalhes de implementação, limites e correções: **[docs/ESPECIFICACAO.md](do
 | 0.4.1 | migração da GUI para Psychoscript/Rune, com `plugin.toml` e JavaScript CommonJS |
 | 0.5.0 | local primeiro, Gate como reserva, com pareamento pelo Hub |
 | 0.5.1 | sem limite de tamanho do áudio no app; o instalador leva o plugin com a versão própria dele |
+| 0.5.2 | a ponte do OpenCode não fica presa num pedido sem resposta: cancelar interrompe o pedido, o ditado seguinte começa na hora, encerrar não espera o servidor e os erros da ponte vão para o log |
 
 ---
 

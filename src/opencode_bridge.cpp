@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -53,6 +54,8 @@ void Emit(const json& event) {
 
 void EmitError(const std::string& requestId, const std::string& code, const std::string& message,
                bool retryable = true) {
+  // Todo erro devolvido ao OpenCode fica também no log do app (quando o log está ligado).
+  lg::Error("opencode bridge: " + code + " - " + message + " requestId=" + requestId);
   Emit({{"type", "error"},
         {"requestId", requestId},
         {"code", code},
@@ -69,12 +72,17 @@ std::wstring Wide(const std::string& value) {
 }
 
 enum class Phase { Idle, Recording, Transcribing };
+// Uma transcrição em andamento: o que permite interrompê-la e saber se a thread terminou.
+struct Job {
+  gate::Abort abort;
+  std::atomic<bool> done{false};
+};
 struct SharedState {
   std::mutex mutex;
   Phase phase = Phase::Idle;
   std::string activeId;
   Config activeCfg;
-  bool workerDone = true;
+  std::shared_ptr<Job> job;  // a transcrição da thread atual (ou da última)
 };
 
 }  // namespace
@@ -109,6 +117,7 @@ int Run() {
       }
       state->activeId.clear();
       state->phase = Phase::Idle;
+      if (state->job) state->job->abort.Fire();  // não segura o encerramento esperando o servidor
     }
     if (transcription.joinable()) transcription.join();
   };
@@ -168,6 +177,10 @@ int Run() {
         if (state->phase == Phase::Recording) {
           audio::Stop();
           (void)audio::Flush();
+        } else if (state->job) {
+          // Transcrevendo: solta o pedido HTTP agora, para o próximo ditado não esperar por ele.
+          state->job->abort.Fire();
+          lg::Info("opencode bridge: transcrição cancelada requestId=" + command.requestId);
         }
         state->activeId.clear();
         state->phase = Phase::Idle;
@@ -177,14 +190,22 @@ int Run() {
 
       if (command.type == "start") {
         if (transcription.joinable()) {
+          bool abandoned = false;
           {
             std::lock_guard lock(state->mutex);
-            if (!state->workerDone) {
-              EmitError(command.requestId, "busy", "A transcrição anterior ainda está finalizando");
-              continue;
+            if (state->job && !state->job->done) {
+              if (state->phase != Phase::Idle) {
+                EmitError(command.requestId, "busy", "Já existe um ditado em andamento");
+                continue;
+              }
+              // Sobrou de um ditado cancelado: o resultado dela não vale mais. Interrompe e segue,
+              // sem fazer o ditado novo esperar o servidor responder ao antigo.
+              state->job->abort.Fire();
+              abandoned = true;
             }
           }
-          transcription.join();
+          if (abandoned) transcription.detach();
+          else transcription.join();
         }
         {
           std::lock_guard lock(state->mutex);
@@ -220,6 +241,7 @@ int Run() {
       if (command.type == "stop") {
         Config jobCfg;
         std::vector<int16_t> pcm;
+        std::shared_ptr<Job> job;
         {
           std::lock_guard lock(state->mutex);
           if (state->phase != Phase::Recording || state->activeId != command.requestId) {
@@ -235,21 +257,22 @@ int Run() {
             continue;
           }
           jobCfg = state->activeCfg;
-          state->workerDone = false;
+          job = std::make_shared<Job>();
+          state->job = job;
           state->phase = Phase::Transcribing;
         }
         Emit({{"type", "transcribing"}, {"requestId", command.requestId}});
 
         const std::string requestId = command.requestId;
         try {
-          transcription = std::thread([requestId, jobCfg, pcm = std::move(pcm), state]() mutable {
+          transcription = std::thread([requestId, jobCfg, pcm = std::move(pcm), state, job]() mutable {
             try {
               const std::string wav = audio::ToWav(pcm);
               lg::Audio(wav);
-              const auto result = gate::Transcrever(jobCfg, wav);
+              const auto result = gate::Transcrever(jobCfg, wav, &job->abort);
               {
                 std::lock_guard lock(state->mutex);
-                state->workerDone = true;
+                job->done = true;
                 if (state->activeId != requestId || state->phase != Phase::Transcribing) return;
                 state->phase = Phase::Idle;
                 state->activeId.clear();
@@ -270,14 +293,14 @@ int Run() {
                              "opencode");
             } catch (const std::exception& e) {
               std::lock_guard lock(state->mutex);
-              state->workerDone = true;
+              job->done = true;
               if (state->activeId != requestId || state->phase != Phase::Transcribing) return;
               state->phase = Phase::Idle;
               state->activeId.clear();
               EmitError(requestId, "internal_error", e.what());
             } catch (...) {
               std::lock_guard lock(state->mutex);
-              state->workerDone = true;
+              job->done = true;
               if (state->activeId != requestId || state->phase != Phase::Transcribing) return;
               state->phase = Phase::Idle;
               state->activeId.clear();
@@ -286,7 +309,7 @@ int Run() {
           });
         } catch (const std::exception& e) {
           std::lock_guard lock(state->mutex);
-          state->workerDone = true;
+          job->done = true;
           state->phase = Phase::Idle;
           state->activeId.clear();
           EmitError(requestId, "internal_error", e.what());

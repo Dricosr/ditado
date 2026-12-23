@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-  [string]$Version = "0.5.1",
+  [string]$Version = "0.5.2",
   [string]$PluginRoot = "",
   [switch]$SkipTests
 )
@@ -64,6 +64,7 @@ try {
     Invoke-Checked (Join-Path $build "audio-thread-test.exe") @()
     Invoke-Checked "node.exe" @((Join-Path $root "tools\opencode-bridge-smoke.cjs"))
     Invoke-Checked "node.exe" @((Join-Path $root "tools\opencode-bridge-e2e.cjs"))
+    Invoke-Checked "node.exe" @((Join-Path $root "tools\opencode-bridge-hang.cjs"))
     Invoke-Checked "node.exe" @((Join-Path $root "tools\gate-size-test.cjs"), (Join-Path $build "gate-size-test.exe"))
     $previousNativeExe = $env:DITADO_NATIVE_EXE
     try {
