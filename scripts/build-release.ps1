@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-  [string]$Version = "0.5.0",
+  [string]$Version = "0.5.1",
   [string]$PluginRoot = "",
   [switch]$SkipTests
 )
@@ -43,9 +43,8 @@ try {
     throw "CMakeLists.txt is not at version $Version"
   }
   $pluginPackage = Get-Content -Raw (Join-Path $plugin "package.json") | ConvertFrom-Json
-  if ($pluginPackage.version -ne $Version) {
-    throw "$plugin\package.json is not at version $Version"
-  }
+  # O plugin tem versao propria (desde a 0.6.0 ele se atualiza sozinho pelo Penseira Hub).
+  Write-Host "App $Version com o plugin opencode-ditado $($pluginPackage.version)"
 
   Invoke-Checked "npm.cmd" @("--prefix", $plugin, "ci")
   Invoke-Checked "npm.cmd" @("--prefix", $plugin, "run", "typecheck")
@@ -65,6 +64,7 @@ try {
     Invoke-Checked (Join-Path $build "audio-thread-test.exe") @()
     Invoke-Checked "node.exe" @((Join-Path $root "tools\opencode-bridge-smoke.cjs"))
     Invoke-Checked "node.exe" @((Join-Path $root "tools\opencode-bridge-e2e.cjs"))
+    Invoke-Checked "node.exe" @((Join-Path $root "tools\gate-size-test.cjs"), (Join-Path $build "gate-size-test.exe"))
     $previousNativeExe = $env:DITADO_NATIVE_EXE
     try {
       $env:DITADO_NATIVE_EXE = Join-Path $build "ditado.exe"
@@ -77,11 +77,10 @@ try {
 
   $stage = Join-Path $build "plugin-package"
   if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-  New-Item -ItemType Directory -Force -Path (Join-Path $stage "src") | Out-Null
+  New-Item -ItemType Directory -Force -Path (Join-Path $stage "dist") | Out-Null
   Copy-Item -LiteralPath (Join-Path $plugin "package.json") -Destination $stage
-  Copy-Item -LiteralPath (Join-Path $plugin "src\server.ts") -Destination (Join-Path $stage "src")
+  Copy-Item -LiteralPath (Join-Path $plugin "dist\server.js") -Destination (Join-Path $stage "dist")
   Copy-Item -LiteralPath (Join-Path $plugin "gui") -Destination $stage -Recurse
-  Remove-Item -LiteralPath (Join-Path $stage "gui\tsconfig.json") -ErrorAction SilentlyContinue
 
   $isccCandidates = @(
     "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",

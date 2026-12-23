@@ -1,6 +1,6 @@
 ﻿; instalador do ditado - app Windows e plugin OpenCode, por usuário e sem elevação
 #ifndef MyAppVersion
-#define MyAppVersion "0.5.0"
+#define MyAppVersion "0.5.1"
 #endif
 
 [Setup]

@@ -1,6 +1,6 @@
 # ditado — especificação do sistema
 
-**Estado:** versão **0.4.1**, atualizado em **18/12/2026**
+**Estado:** versão **0.5.1**, atualizado em **23/12/2026**
 
 **Repositório:** <https://github.com/Dricosr/ditado>, **Release:** v0.4.0 em preparação
 **Licença:** MIT (ver `LICENSE`).
@@ -143,7 +143,7 @@ O app usa `texto`/`semFala`/`erro`/`detail`/`jobId`; não usa `saida`.
 
 ### 5.5 Limites e comportamento do gate
 
-- áudio ≤ 64 MB;
+- o app não limita o tamanho do áudio;
 - `transcricao` é CPU, lane paralela, `maxConcurrency 1`;
 - VAD/recorte no servidor;
 - sem tradução (`saida != idioma` → erro);
@@ -415,6 +415,8 @@ O binário `tools/gate-test/bin/pub/T.exe` é publicado para `win-x64` **framewo
 | 0.3.1 | fim das notificações repetidas de microfone (auto-repeat do keydown e uma notificação por falha) |
 | 0.4.0 | plugin do OpenCode Desktop, bridge JSON, inserção no composer e instalador único |
 | 0.4.1 | GUI migrada para Psychoscript/Rune com `plugin.toml`, sem bundle Electron |
+| 0.5.0 | local primeiro, Gate como reserva, com pareamento pelo Hub |
+| 0.5.1 | sem limite de tamanho do áudio no app; o instalador leva o plugin com a versão própria dele |
 
 ---
 

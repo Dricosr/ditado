@@ -178,7 +178,7 @@ O app usa `texto`/`semFala`; `saida` não é enviado (o gate não traduz). Job `
 
 O **cliente** no painel do gate é o campo `agent`, extraído do `User-Agent`. O app envia `Ditado/<versão> (Windows 11)`; sem header o painel mostra `-`.
 
-Limites: áudio ≤ 64 MB; `transcricao` roda em lane paralela com `maxConcurrency 1`; VAD/recorte são do servidor; `small` ~1,5 s, `turbo` ~6 s, `large-v3` ~9 s.
+O app não limita o tamanho do áudio. No gate: `transcricao` roda em lane paralela com `maxConcurrency 1`; VAD/recorte são do servidor; `small` ~1,5 s, `turbo` ~6 s, `large-v3` ~9 s.
 
 ---
 
@@ -292,6 +292,8 @@ Detalhes de implementação, limites e correções: **[docs/ESPECIFICACAO.md](do
 | 0.3.1 | fim das notificações repetidas de microfone (auto-repeat do keydown e uma notificação por falha) |
 | 0.4.0 | plugin do OpenCode Desktop, bridge JSON, inserção direta no composer e instalador único |
 | 0.4.1 | migração da GUI para Psychoscript/Rune, com `plugin.toml` e JavaScript CommonJS |
+| 0.5.0 | local primeiro, Gate como reserva, com pareamento pelo Hub |
+| 0.5.1 | sem limite de tamanho do áudio no app; o instalador leva o plugin com a versão própria dele |
 
 ---
 

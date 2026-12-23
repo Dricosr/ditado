@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ditado VERSION 0.5.0 LANGUAGES CXX RC)
+project(ditado VERSION 0.5.1 LANGUAGES CXX RC)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/gen/version.h @ONLY)
@@ -48,4 +48,16 @@ if(BUILD_TESTING)
   target_link_libraries(audio-thread-test PRIVATE ole32 user32)
   target_compile_features(audio-thread-test PRIVATE cxx_std_20)
   target_compile_options(audio-thread-test PRIVATE /utf-8 /W4 /EHsc /permissive-)
+
+  # Envia um WAV maior que o antigo corte de 64 MB a um servidor local (tools/gate-size-test.cjs).
+  add_executable(gate-size-test
+    tools/gate-size-test.cpp
+    src/gate.cpp
+    src/config.cpp
+    src/log.cpp
+  )
+  target_include_directories(gate-size-test PRIVATE src ${CMAKE_BINARY_DIR}/gen third_party)
+  target_link_libraries(gate-size-test PRIVATE wininet advapi32 crypt32 bcrypt shell32 user32 ole32)
+  target_compile_features(gate-size-test PRIVATE cxx_std_20)
+  target_compile_options(gate-size-test PRIVATE /utf-8 /W4 /EHsc /permissive-)
 endif()

@@ -164,12 +164,6 @@ bool Reserva(const gate::Result& r) {
 
 namespace gate {
 Result Transcrever(const Config& cfg, const std::string& wav) {
-  if (wav.size() > 64ull * 1024 * 1024) {  // o limite do gate; cortamos antes de estourar lá
-    Result r;
-    r.erro = "input_too_large";
-    r.detail = "o cliente cortou antes de chamar o gate";
-    return r;
-  }
   Result local = Tentar(cfg, cfg.url, {}, wav, 1500, "local");
   if (!Reserva(local) || !cfg.reserva || cfg.url_reserva.empty()) return local;
   const std::string key = LoadKey();
