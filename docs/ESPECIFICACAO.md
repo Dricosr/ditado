@@ -1,6 +1,6 @@
 # ditado — especificação do sistema
 
-**Estado:** versão **0.5.1**, atualizado em **23/12/2026**
+**Estado:** versão **0.5.2**, atualizado em **23/12/2026**
 
 **Repositório:** <https://github.com/Dricosr/ditado>, **Release:** v0.4.0 em preparação
 **Licença:** MIT (ver `LICENSE`).
@@ -417,6 +417,7 @@ O binário `tools/gate-test/bin/pub/T.exe` é publicado para `win-x64` **framewo
 | 0.4.1 | GUI migrada para Psychoscript/Rune com `plugin.toml`, sem bundle Electron |
 | 0.5.0 | local primeiro, Gate como reserva, com pareamento pelo Hub |
 | 0.5.1 | sem limite de tamanho do áudio no app; o instalador leva o plugin com a versão própria dele |
+| 0.5.2 | a ponte do OpenCode não fica presa num pedido sem resposta: cancelar interrompe o pedido, o ditado seguinte começa na hora, encerrar não espera o servidor e os erros da ponte vão para o log |
 
 ---
 
@@ -480,9 +481,9 @@ Comandos:
 
 - `start`: exige `requestId`; aceita `language` opcional;
 - `stop`: exige o `requestId` da gravação ativa;
-- `cancel`: cancela gravação ou transcrição e descarta resultado atrasado;
+- `cancel`: cancela gravação ou transcrição; na transcrição, interrompe o pedido HTTP em andamento, e o ditado seguinte não espera por ele;
 - `status`: devolve fase e request ativo;
-- `shutdown`: encerra o processo.
+- `shutdown`: encerra o processo; uma transcrição em andamento é interrompida, sem esperar o servidor.
 
 Eventos:
 
@@ -514,6 +515,7 @@ O Inno Setup copia o pacote já compilado para `%USERPROFILE%\.config\opencode\p
 
 - `opencode-protocol-test`: parsing, campos, erros e limites;
 - `audio-thread-test`: duas capturas com Stop em thread diferente, comprovando a liberação do mutex;
+- `tools/opencode-bridge-hang.cjs`: servidor que aceita o áudio e não responde; confere que cancelar libera o ditado seguinte e que encerrar não espera o servidor;
 - `tools/opencode-bridge-smoke.cjs`: hello, status e shutdown; `--mic` também executa captura real, gate e resultado;
 - testes TypeScript do processo bridge e dos contratos;
 - `scripts/build-release.ps1`: typecheck, testes, bundle, app, smoke test, staging e Inno Setup.
