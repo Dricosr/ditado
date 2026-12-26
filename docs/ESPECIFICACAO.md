@@ -1,6 +1,6 @@
 # ditado — especificação do sistema
 
-**Estado:** versão **0.5.2**, atualizado em **23/12/2026**
+**Estado:** versão **0.6.0**, atualizado em **26/12/2026**
 
 **Repositório:** <https://github.com/Dricosr/ditado>, **Release:** v0.4.0 em preparação
 **Licença:** MIT (ver `LICENSE`).
@@ -418,6 +418,7 @@ O binário `tools/gate-test/bin/pub/T.exe` é publicado para `win-x64` **framewo
 | 0.5.0 | local primeiro, Gate como reserva, com pareamento pelo Hub |
 | 0.5.1 | sem limite de tamanho do áudio no app; o instalador leva o plugin com a versão própria dele |
 | 0.5.2 | a ponte do OpenCode não fica presa num pedido sem resposta: cancelar interrompe o pedido, o ditado seguinte começa na hora, encerrar não espera o servidor e os erros da ponte vão para o log |
+| 0.6.0 | a reserva pelo Gate usa o login da máquina no Hub: sem chave, sem pareamento e sem o item "Parear com o Gate" na bandeja |
 
 ---
 

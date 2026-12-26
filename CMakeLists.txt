@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ditado VERSION 0.5.2 LANGUAGES CXX RC)
+project(ditado VERSION 0.6.0 LANGUAGES CXX RC)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/gen/version.h @ONLY)
@@ -24,7 +24,7 @@ add_executable(ditado WIN32
 target_include_directories(ditado PRIVATE src ${CMAKE_BINARY_DIR}/gen third_party)
 target_link_libraries(ditado PRIVATE
   comdlg32 ole32 shell32 user32 gdi32 wininet advapi32 winmm
-  comctl32 dwmapi uxtheme gdiplus crypt32 bcrypt)
+  comctl32 dwmapi uxtheme gdiplus)
 target_compile_features(ditado PRIVATE cxx_std_20)
 target_compile_options(ditado PRIVATE /utf-8 /W4 /EHsc /permissive-)
 
@@ -57,7 +57,7 @@ if(BUILD_TESTING)
     src/log.cpp
   )
   target_include_directories(gate-size-test PRIVATE src ${CMAKE_BINARY_DIR}/gen third_party)
-  target_link_libraries(gate-size-test PRIVATE wininet advapi32 crypt32 bcrypt shell32 user32 ole32)
+  target_link_libraries(gate-size-test PRIVATE wininet advapi32 shell32 user32 ole32)
   target_compile_features(gate-size-test PRIVATE cxx_std_20)
   target_compile_options(gate-size-test PRIVATE /utf-8 /W4 /EHsc /permissive-)
 endif()

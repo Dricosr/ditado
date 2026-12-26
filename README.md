@@ -124,15 +124,15 @@ Arquivo: `%APPDATA%\ditado\config.json` (escrita atômica).
 
 ### Local primeiro, Gate como reserva
 
-O app chama primeiro o endereço **local** (`url`, a EP2 na rede de casa: mais rápido e sem internet). Se ele não conecta em 1,5 s ou responde 5xx, o mesmo áudio vai para o **Gate** no Hub (`url_reserva`, padrão `https://hub.iforge.org/api/gate`), no mesmo contrato `/v1/transcricao`. O Hub repassa para o nó com o motor de transcrição (hoje a EP2), então fora de casa o ditado continua funcionando.
+O app chama primeiro o endereço **local** (`url`, a EP2 na rede de casa: mais rápido e sem internet). Se ele não conecta em 1,5 s ou responde 5xx, o mesmo áudio vai para o **Gate** no Hub (`url_reserva`, padrão `http://127.0.0.1:4802/api/gate`), no mesmo contrato `/v1/transcricao`. O Hub repassa para o nó com o motor de transcrição (hoje a EP2), então fora de casa o ditado continua funcionando.
 
-Para usar a reserva, pareie uma vez: **bandeja → Parear com o Gate…**. O app mostra um código; aprove o pedido `gate-app · ditado` em `hub.iforge.org/gate`. A chave fica em `%APPDATA%\ditado\gate.key`, cifrada com DPAPI (só o seu usuário do Windows lê). `reserva: false` no `config.json` desliga a reserva.
+A reserva usa o **login da máquina** no Hub (serviço `penseira`, `http://127.0.0.1:4802`): o app não tem chave nem pareamento. Se a máquina ainda não tem login, rode `penseira login` no terminal e aprove no navegador, com o acesso **Usar o Gate**. `reserva: false` no `config.json` desliga a reserva.
 
 ### Campos avançados do gate (no `config.json`)
 
 | Campo | Default | Nota |
 |---|---|---|
-| `url_reserva` | `https://hub.iforge.org/api/gate` | Gate (Hub) usado quando o local falha |
+| `url_reserva` | `http://127.0.0.1:4802/api/gate` | Gate (Hub), pelo login da máquina, usado quando o local falha |
 | `reserva` | `true` | liga/desliga a reserva pelo Gate |
 | `idioma` | `pt` | idioma de entrada; o gate não traduz |
 | `prompt` | vazio | glossário/hotwords |
@@ -295,6 +295,7 @@ Detalhes de implementação, limites e correções: **[docs/ESPECIFICACAO.md](do
 | 0.5.0 | local primeiro, Gate como reserva, com pareamento pelo Hub |
 | 0.5.1 | sem limite de tamanho do áudio no app; o instalador leva o plugin com a versão própria dele |
 | 0.5.2 | a ponte do OpenCode não fica presa num pedido sem resposta: cancelar interrompe o pedido, o ditado seguinte começa na hora, encerrar não espera o servidor e os erros da ponte vão para o log |
+| 0.6.0 | a reserva pelo Gate usa o login da máquina no Hub: sem chave, sem pareamento e sem o item "Parear com o Gate" na bandeja |
 
 ---
 

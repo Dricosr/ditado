@@ -2,10 +2,7 @@
 #include "log.h"
 #include "version.h"
 #include <windows.h>
-#include <bcrypt.h>
-#include <dpapi.h>
 #include <wininet.h>
-#include <fstream>
 #include <nlohmann/json.hpp>
 
 using json = nlohmann::json;
@@ -80,63 +77,19 @@ Http Call(const wchar_t* method, const std::wstring& url, const std::wstring& he
   return out;
 }
 
-std::wstring KeyPath() { return Config::Dir() + L"\\gate.key"; }
-
-std::string LoadKey() {
-  std::ifstream f(KeyPath(), std::ios::binary);
-  if (!f) return {};
-  std::string blob((std::istreambuf_iterator<char>(f)), {});
-  DATA_BLOB in{(DWORD)blob.size(), (BYTE*)blob.data()}, out{};
-  if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return {};
-  std::string key((char*)out.pbData, out.cbData);
-  SecureZeroMemory(out.pbData, out.cbData);
-  LocalFree(out.pbData);
-  return key;
-}
-
-bool SaveKey(const std::string& key) {
-  DATA_BLOB in{(DWORD)key.size(), (BYTE*)key.data()}, out{};
-  if (!CryptProtectData(&in, L"ditado gate", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return false;
-  const std::wstring p = KeyPath(), tmp = p + L".tmp";
-  {
-    std::ofstream f(tmp, std::ios::binary);
-    f.write((const char*)out.pbData, out.cbData);
-  }
-  LocalFree(out.pbData);
-  return MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
-}
-
-std::string RandomHex(size_t bytes) {
-  std::string raw(bytes, '\0');
-  BCryptGenRandom(nullptr, (PUCHAR)raw.data(), (ULONG)bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-  static const char* h = "0123456789abcdef";
-  std::string out;
-  for (unsigned char c : raw) { out += h[c >> 4]; out += h[c & 15]; }
-  return out;
-}
-
-std::string NewCode() {
-  static const char* alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  unsigned char raw[6];
-  BCryptGenRandom(nullptr, raw, sizeof raw, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-  std::string c;
-  for (int i = 0; i < 6; i++) { if (i == 3) c += '-'; c += alfabeto[raw[i] % 32]; }
-  return c;
-}
-
 std::wstring Trim(std::wstring s) {
   while (!s.empty() && (s.back() == L'/' || s.back() == L' ')) s.pop_back();
   return s;
 }
 
 // Uma tentativa num endereço: devolve o Result do contrato do gate.
-gate::Result Tentar(const Config& cfg, const std::wstring& base, const std::string& key, const std::string& wav,
+gate::Result Tentar(const Config& cfg, const std::wstring& base, const std::string& wav,
                     DWORD connectMs, const char* via, gate::Abort* abort) {
   gate::Result r;
   r.via = via;
   const std::wstring url = Trim(base) + L"/v1/transcricao?" + U8(cfg.ToQuery());  // query é ascii puro
-  std::wstring hdr = L"Content-Type: audio/wav\r\nX-Gate-App: " + U8(cfg.app) + L"\r\n";
-  if (!key.empty()) hdr += L"X-Agent-Key: " + U8(key) + L"\r\n";
+  // X-Penseira-App: o nome do app para o serviço de login da máquina (sem chave nenhuma).
+  const std::wstring hdr = L"Content-Type: audio/wav\r\nX-Gate-App: " + U8(cfg.app) + L"\r\nX-Penseira-App: " + U8(cfg.app) + L"\r\n";
   if (lg::Verbose())
     lg::Info(std::string("→ enviado (") + via + "): POST " + W8(url) + " corpo=" + std::to_string(wav.size()) + " bytes");
   const Http h = Call(L"POST", url, hdr, wav, connectMs, (DWORD)cfg.timeout_ms + 5000, abort);
@@ -214,59 +167,14 @@ void Abort::Release() {
 }
 
 Result Transcrever(const Config& cfg, const std::string& wav, Abort* abort) {
-  Result local = Tentar(cfg, cfg.url, {}, wav, 1500, "local", abort);
+  Result local = Tentar(cfg, cfg.url, wav, 1500, "local", abort);
   if (abort && abort->Fired()) return local;  // interrompido: não vai para a reserva
   if (!Reserva(local) || !cfg.reserva || cfg.url_reserva.empty()) return local;
-  const std::string key = LoadKey();
-  if (key.empty()) {
-    lg::Info("local falhou (" + local.erro + ") e o Gate não está pareado: sem reserva");
-    local.detail += " · pareie com o Gate (menu da bandeja) para ter reserva";
-    return local;
-  }
   lg::Info("local falhou (" + local.erro + " " + local.detail + "): tentando o Gate");
-  Result viaGate = Tentar(cfg, cfg.url_reserva, key, wav, 8000, "gate", abort);
+  Result viaGate = Tentar(cfg, cfg.url_reserva, wav, 8000, "gate", abort);
   if (!viaGate.ok && viaGate.status == 0) viaGate.detail = "local: " + local.erro + " · gate: " + viaGate.detail;
+  if (viaGate.erro == "not_logged_in") viaGate.detail = "esta máquina não tem login no Hub: rode \"penseira login\" no terminal";
   return viaGate;
 }
 
-bool Pareado() { return !LoadKey().empty(); }
-
-std::string Parear(const Config& cfg, const std::function<void(const std::wstring&)>& mostrarCodigo) {
-  const std::wstring base = Trim(cfg.url_reserva);
-  if (base.empty()) return "endereço do Gate vazio (url_reserva)";
-  wchar_t pc[MAX_COMPUTERNAME_LENGTH + 1];
-  DWORD pcLen = MAX_COMPUTERNAME_LENGTH + 1;
-  GetComputerNameW(pc, &pcLen);
-  const std::string code = NewCode(), secret = RandomHex(32);
-  const json pedido = {{"client", "gate-app"}, {"id", cfg.app}, {"code", code}, {"secret", secret},
-                       {"hostname", W8(pc)}, {"version", DITADO_VERSION}};
-  Http h = Call(L"POST", base + L"/pair", L"Content-Type: application/json\r\n", pedido.dump(), 8000, 15000);
-  if (h.status != 200 && h.status != 201 && h.status != 202) return "Hub recusou o pedido (HTTP " + std::to_string(h.status) + ") " + h.erro;
-  json j = json::parse(h.body, nullptr, false);
-  std::string id;
-  if (!j.is_discarded() && j.contains("data") && j["data"].contains("pairingId")) id = j["data"]["pairingId"].get<std::string>();
-  if (id.empty()) return "Hub não devolveu o pedido";
-  lg::Info("pareamento pedido: aprove 'gate-app · " + cfg.app + "' no /gate, código " + code);
-  mostrarCodigo(U8(code));
-  const std::wstring hdr = L"X-Pair-Secret: " + U8(secret) + L"\r\n";
-  for (int i = 0; i < 180; i++) {  // 15 min, como o Hub
-    Sleep(5000);
-    Http s = Call(L"GET", base + L"/pair/" + U8(id), hdr, {}, 8000, 15000);
-    if (s.status == 404) return "o pedido expirou";
-    if (s.status != 200) continue;
-    json e = json::parse(s.body, nullptr, false);
-    if (e.is_discarded() || !e.contains("data")) continue;
-    const std::string estado = e["data"].value("state", "");
-    if (estado == "approved" && e["data"].contains("key") && e["data"]["key"].is_string()) {
-      std::string key = e["data"]["key"].get<std::string>();
-      const bool ok = SaveKey(key);
-      SecureZeroMemory(key.data(), key.size());
-      lg::Info(ok ? "pareado com o Gate" : "pareado, mas não consegui gravar a chave");
-      return ok ? "" : "não consegui gravar a chave";
-    }
-    if (estado == "rejected") return "o pedido foi recusado no /gate";
-    if (estado == "expired") return "o pedido expirou";
-  }
-  return "o pedido expirou";
-}
 }  // namespace gate
