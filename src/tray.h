@@ -13,8 +13,6 @@ struct Actions {
   std::function<void()> ToggleAutostart;
   std::function<bool()> AutostartOn;  // estado atual, para a marca no menu
   std::function<void()> Historico;
-  std::function<void()> Parear;      // pede a chave do Gate (reserva fora de casa)
-  std::function<bool()> Pareado;
   std::function<void()> Quit;
 };
 // Cria o ícone da bandeja. Se o shell ainda não estiver pronto (boot), segue tentando sozinho.

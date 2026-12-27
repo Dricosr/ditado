@@ -59,6 +59,8 @@ Config Config::Load() {
   // A ai-node não atende mais transcrição: quem ainda aponta para o gate antigo vai para a EP2.
   if (c.url == L"http://192.168.18.150:3070") c.url = L"http://192.168.18.131:3060";
   if (j.contains("url_reserva") && j["url_reserva"].is_string()) c.url_reserva = W(j["url_reserva"].get<std::string>());
+  // O app não tem mais chave própria: quem apontava direto para o Hub passa pelo login da máquina.
+  if (c.url_reserva == L"https://hub.iforge.org/api/gate") c.url_reserva = L"http://127.0.0.1:4802/api/gate";
   GetB(j, "reserva", c.reserva);
   GetB(j, "palavras", c.palavras);
   GetB(j, "mostrar_sem_fala", c.mostrar_sem_fala);

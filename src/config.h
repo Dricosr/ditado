@@ -3,7 +3,7 @@
 
 struct Config {
   std::wstring url = L"http://192.168.18.131:3060";                // local: EP2 direto (rede de casa)
-  std::wstring url_reserva = L"https://hub.iforge.org/api/gate";   // reserva: o Gate (Hub), com a chave pareada
+  std::wstring url_reserva = L"http://127.0.0.1:4802/api/gate";   // reserva: o Gate (Hub), pelo login da máquina
   std::string idioma = "pt", modelo = "small", prompt, app = "ditado", label = "ditado";
   float threshold = 0.5f;
   int min_silence_ms = 300, speech_pad_ms = 100, beam = 1, timeout_ms = 120000;
